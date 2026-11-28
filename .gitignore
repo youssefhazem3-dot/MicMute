@@ -11,10 +11,6 @@ publish/
 
 # Untracked AI / Session Artifacts
 handoff.md
-codebase_graph.md
-codebase_graph.json
-.graph/
-graphify-out/
 .handoff/
 .artifacts/
 .tools/
