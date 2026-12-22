@@ -8,9 +8,9 @@
 
 A small tray app for Windows 10 and 11. It never listens to your microphone, it only switches it on and off.
 
-<a href="https://github.com/youssefhazem3-dot/MicMute/releases/latest/download/MicMute-win-x64.zip"><img src="https://img.shields.io/badge/Download-0.6_MB-475569?style=for-the-badge" alt="Download the small build" height="34" /></a>
+<a href="https://github.com/youssefhazem3-dot/MicMute/releases/latest/download/MicMute-win-x64.zip"><img src="https://img.shields.io/badge/Download_(0.6_MB)-475569?style=for-the-badge" alt="Download the small build" height="34" /></a>
 &nbsp;
-<a href="https://github.com/youssefhazem3-dot/MicMute/releases/latest/download/MicMute-win-x64-standalone.zip"><img src="https://img.shields.io/badge/Standalone-no_.NET_needed-18181B?style=for-the-badge" alt="Download the standalone build" height="34" /></a>
+<a href="https://github.com/youssefhazem3-dot/MicMute/releases/latest/download/MicMute-win-x64-standalone.zip"><img src="https://img.shields.io/badge/Standalone_(no_.NET_needed)-27272A?style=for-the-badge" alt="Download the standalone build" height="34" /></a>
 
 [![Latest release](https://img.shields.io/github/v/release/youssefhazem3-dot/MicMute?style=flat-square&label=release&labelColor=18181B&color=475569)](https://github.com/youssefhazem3-dot/MicMute/releases/latest)
 [![Tests](https://img.shields.io/github/actions/workflow/status/youssefhazem3-dot/MicMute/ci.yml?branch=main&style=flat-square&label=tests&labelColor=18181B)](https://github.com/youssefhazem3-dot/MicMute/actions/workflows/ci.yml)

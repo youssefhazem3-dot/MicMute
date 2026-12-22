@@ -4,6 +4,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -146,10 +147,30 @@ internal static class UpdaterCases
             Thread.Sleep(100);
             string[] lines = File.ReadAllLines(output);
             Check.Equal("--minimized|with space", lines[0]);
-            Check.Equal(AdminManager.IsRunningAsAdmin() ? "elevated=False" : "elevated=" + AdminManager.IsRunningAsAdmin(), lines[1]);
+            // Normally false, but on GitHub's build machines the desktop itself runs as administrator.
+            Check.Equal("elevated=" + DesktopIsElevated(), lines[1], "it must have the desktop's rights, not ours");
         }
         finally { File.Delete(output); }
     }
+
+    private static bool DesktopIsElevated()
+    {
+        GetWindowThreadProcessId(GetShellWindow(), out int desktop);
+        using var process = System.Diagnostics.Process.GetProcessById(desktop);
+        Check.True(OpenProcessToken(process.Handle, 0x0008 /* TOKEN_QUERY */, out IntPtr token), "the desktop's rights could not be read");
+        try
+        {
+            Check.True(GetTokenInformation(token, 20 /* TokenElevation */, out int elevated, sizeof(int), out _));
+            return elevated != 0;
+        }
+        finally { CloseHandle(token); }
+    }
+
+    [DllImport("user32.dll")] private static extern IntPtr GetShellWindow();
+    [DllImport("user32.dll")] private static extern int GetWindowThreadProcessId(IntPtr window, out int processId);
+    [DllImport("advapi32.dll", SetLastError = true)] private static extern bool OpenProcessToken(IntPtr process, int access, out IntPtr token);
+    [DllImport("advapi32.dll", SetLastError = true)] private static extern bool GetTokenInformation(IntPtr token, int kind, out int value, int size, out int needed);
+    [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr handle);
 
     private static string BuildEcho(string output)
     {
