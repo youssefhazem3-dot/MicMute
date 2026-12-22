@@ -35,7 +35,7 @@ A small tray app for Windows 10 and 11. It never listens to your microphone, it 
 | Package | Size | You need |
 | :--- | :--- | :--- |
 | [**MicMute-win-x64.zip**](https://github.com/youssefhazem3-dot/MicMute/releases/latest/download/MicMute-win-x64.zip) (recommended) | 0.6 MB | [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) |
-| [**MicMute-win-x64-standalone.zip**](https://github.com/youssefhazem3-dot/MicMute/releases/latest/download/MicMute-win-x64-standalone.zip) | about 65 MB | Nothing else |
+| [**MicMute-win-x64-standalone.zip**](https://github.com/youssefhazem3-dot/MicMute/releases/latest/download/MicMute-win-x64-standalone.zip) | 58 MB | Nothing else |
 
 Unpack the `.zip` and start `MicMute.exe`. There is no installer.
 
