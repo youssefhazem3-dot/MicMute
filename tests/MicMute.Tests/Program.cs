@@ -21,7 +21,7 @@ internal static class Program
         void Run(string name, Action test)
         {
             try { test(); passed++; Console.WriteLine("PASS " + name); }
-            catch (Exception ex) { failed++; Console.WriteLine("FAIL " + name + ": " + ex); }
+            catch (Exception ex) { failed++; Report(name, ex); }
         }
         var cases = typeof(Program).Assembly.GetTypes()
             .Where(t => t.Namespace == "MicMute.Tests" && t.Name.EndsWith("Cases", StringComparison.Ordinal))
@@ -41,7 +41,7 @@ internal static class Program
             foreach (Type type in cases)
             {
                 try { type.GetMethod("Run", BindingFlags.Public | BindingFlags.Static)!.Invoke(null, new object[] { (Action<string, Action>)Run }); }
-                catch (Exception ex) { failed++; Console.WriteLine("FAIL suite " + type.Name + ": " + ex.GetBaseException()); }
+                catch (Exception ex) { failed++; Report("suite " + type.Name, ex.GetBaseException()); }
             }
         }
         finally
@@ -52,6 +52,15 @@ internal static class Program
         }
         Console.WriteLine($"RESULT: {passed} passed, {failed} failed");
         return failed == 0 && passed > 0 ? 0 : 1;
+    }
+
+    private static void Report(string name, Exception ex)
+    {
+        Console.WriteLine("FAIL " + name + ": " + ex);
+        // On GitHub, also show it on the run's summary page, which is readable without opening the log.
+        if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true") return;
+        string text = (name + ": " + ex).Replace("%", "%25").Replace("\r", "").Replace("\n", "%0A");
+        Console.WriteLine("::error::" + text[..Math.Min(text.Length, 1500)]);
     }
 }
 
