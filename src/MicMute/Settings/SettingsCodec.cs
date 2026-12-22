@@ -1,19 +1,21 @@
 using System;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Windows.Input;
 
 namespace MicMute;
 
+/// <summary>Compile-time JSON writer, so saving never builds a reflection-based serializer in memory.</summary>
+[JsonSerializable(typeof(AppSettings))]
+internal sealed partial class SettingsJsonContext : JsonSerializerContext
+{
+}
+
 /// <summary>JSON compatibility boundary for persisted application settings.</summary>
 public static class SettingsCodec
 {
-    private static readonly JsonSerializerOptions SerializerOptions = new()
-    {
-        WriteIndented = false
-    };
-
     private static readonly JsonDocumentOptions DocumentOptions = new()
     {
         AllowTrailingCommas = true,
@@ -27,25 +29,38 @@ public static class SettingsCodec
     public static string Serialize(AppSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        return JsonSerializer.Serialize(Normalize(settings), SerializerOptions);
+        return JsonSerializer.Serialize(Normalize(settings), SettingsJsonContext.Default.AppSettings);
     }
 
-    public static AppSettings Deserialize(string json)
+    /// <summary>Tells MicMute's settings apart from another program's settings.json, even when damaged.</summary>
+    internal static bool LooksLikeMicMuteSettings(string? text) =>
+        text != null
+        && (text.Contains("\"SelectedDeviceId\"", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("\"HotkeyModifiers\"", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("\"OsdDuration\"", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Reads settings, falling back to defaults for unusable text.</summary>
+    public static AppSettings Deserialize(string json) =>
+        TryDeserialize(json, out AppSettings? settings) ? settings! : new AppSettings();
+
+    public static bool TryDeserialize(string? json, out AppSettings? settings)
     {
-        if (string.IsNullOrWhiteSpace(json)) return new AppSettings();
+        settings = null;
+        if (string.IsNullOrWhiteSpace(json)) return false;
 
         try
         {
             using JsonDocument document = JsonDocument.Parse(LegacyNamedDuration.Replace(json, "$1\"$2\""), DocumentOptions);
-            if (document.RootElement.ValueKind != JsonValueKind.Object) return new AppSettings();
+            if (document.RootElement.ValueKind != JsonValueKind.Object) return false;
 
             JsonElement root = document.RootElement;
             AppSettings defaults = new();
-            int soundVolume = GetInt(root, "SoundVolume", defaults.SoundVolume);
-            bool soundVolumeCustomized = TryGetProperty(root, "SoundVolumeCustomized", out _)
-                ? GetBoolean(root, "SoundVolumeCustomized", defaults.SoundVolumeCustomized)
-                : (TryGetProperty(root, "SoundVolume", out _) && Math.Clamp(soundVolume, 0, 100) != defaults.SoundVolume);
-            return Normalize(new AppSettings
+            // v1.0.10 and v1.0.11 stored a copy of the Windows volume here and marked it as not customized.
+            // Windows already applies its own volume, so that copy made the chime quieter twice.
+            int soundVolume = GetBoolean(root, "SoundVolumeCustomized", fallback: true)
+                ? GetInt(root, "SoundVolume", defaults.SoundVolume)
+                : defaults.SoundVolume;
+            settings = Normalize(new AppSettings
             {
                 SelectedDeviceId = GetString(root, "SelectedDeviceId", defaults.SelectedDeviceId),
                 Hotkey = GetEnum(root, "Hotkey", defaults.Hotkey),
@@ -56,21 +71,19 @@ public static class SettingsCodec
                 OsdDuration = GetDouble(root, "OsdDuration", defaults.OsdDuration),
                 OsdPosition = GetString(root, "OsdPosition", defaults.OsdPosition),
                 LightMode = GetBoolean(root, "LightMode", defaults.LightMode),
-                CustomDataPath = GetString(root, "CustomDataPath", defaults.CustomDataPath),
-                UsePortableMode = GetBoolean(root, "UsePortableMode", defaults.UsePortableMode),
                 RunAsAdmin = GetBoolean(root, "RunAsAdmin", defaults.RunAsAdmin),
                 PlaySoundFeedback = GetBoolean(root, "PlaySoundFeedback", defaults.PlaySoundFeedback),
                 SoundVolume = soundVolume,
-                SoundVolumeCustomized = soundVolumeCustomized,
                 HoldKeyMode = GetBoolean(root, "HoldKeyMode", defaults.HoldKeyMode),
                 SyncAllMicrophones = GetBoolean(root, "SyncAllMicrophones", defaults.SyncAllMicrophones),
                 LockMuteState = GetBoolean(root, "LockMuteState", defaults.LockMuteState),
                 StartupMuteMode = GetInt(root, "StartupMuteMode", defaults.StartupMuteMode)
             });
+            return true;
         }
         catch (JsonException)
         {
-            return new AppSettings();
+            return false;
         }
     }
 
@@ -85,7 +98,6 @@ public static class SettingsCodec
         return settings with
         {
             SelectedDeviceId = RepairEndpointId(settings.SelectedDeviceId ?? string.Empty),
-            CustomDataPath = settings.CustomDataPath ?? string.Empty,
             Hotkey = Enum.IsDefined(settings.Hotkey)
                 && settings.Hotkey is not (Key.System or Key.ImeProcessed or Key.DeadCharProcessed)
                 && KeyInterop.VirtualKeyFromKey(settings.Hotkey) is > 0 and < 255

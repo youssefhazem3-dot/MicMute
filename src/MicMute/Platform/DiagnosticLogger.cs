@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -98,6 +99,42 @@ public static class DiagnosticLogger
     {
         string fullMessage = ex != null ? $"{message} | {ex.GetType().Name}: {ex.Message}" : message;
         WriteLog("FAIL", fullMessage, ConsoleColor.Red);
+        AppendToErrorFile(message, ex);
+    }
+
+    internal const string ErrorFileName = "error.log";
+    private const long MaxErrorFileBytes = 128 * 1024;
+    private const int MaxErrorsPerSession = 50;
+    private static readonly object _fileSync = new();
+    private static readonly Dictionary<string, long> _lastWrittenTicks = new(StringComparer.Ordinal);
+    private static int _errorsWritten;
+
+    /// <summary>
+    /// Keeps real errors where the user can find them. The file is capped, repeats are limited to one a
+    /// minute and a session to a fixed number of entries, so a failing device can never flood the disk.
+    /// </summary>
+    private static void AppendToErrorFile(string message, Exception? ex)
+    {
+        try
+        {
+            // Resolved before taking the lock: the settings store may itself be logging on another thread.
+            string folder = SettingsManager.GetDataFolderPath();
+            lock (_fileSync)
+            {
+                long now = Environment.TickCount64;
+                if (_errorsWritten >= MaxErrorsPerSession) return;
+                if (_lastWrittenTicks.TryGetValue(message, out long last) && now - last < 60_000) return;
+                _lastWrittenTicks[message] = now;
+                _errorsWritten++;
+
+                Directory.CreateDirectory(folder);
+                string path = Path.Combine(folder, ErrorFileName);
+                var file = new FileInfo(path);
+                if (file.Exists && file.Length > MaxErrorFileBytes) file.Delete();
+                File.AppendAllText(path, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] v{UpdateManager.GetCurrentVersionDisplay()} {message}{Environment.NewLine}{(ex == null ? string.Empty : ex + Environment.NewLine)}");
+            }
+        }
+        catch { } // logging must never cause another failure
     }
     public static void LogAudio(string message) => WriteLog("AUDIO", message, ConsoleColor.Green);
     public static void LogHotkey(string message) => WriteLog("HOTKEY", message, ConsoleColor.Magenta);

@@ -2,27 +2,31 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
-using NAudio.CoreAudioApi;
-using NAudio.CoreAudioApi.Interfaces;
 
 namespace MicMute;
 
-/// <summary>Owns audio endpoints on a dedicated STA dispatcher; native callbacks only queue notifications.</summary>
-public class AudioController : IMMNotificationClient, IDisposable
+/// <summary>Owns the active microphone on a dedicated STA dispatcher; native callbacks only queue work.</summary>
+public class AudioController : IDisposable
 {
+    private const string NoMicrophoneMessage = "No active audio capture devices found.";
+
     private readonly AudioWorkQueue _workQueue;
-    private MMDeviceEnumerator? _enumerator;
     private readonly AudioMuteState _muteState = new();
-    private MMDevice? _currentDevice;
-    private AudioEndpointVolumeNotificationDelegate? _volumeHandler;
+    private ICaptureEndpointSource? _source;
+    private ICaptureEndpoint? _current;
     private string _targetDeviceId = string.Empty;
     private string _currentId = string.Empty;
     private string _currentName = "No Device";
     private volatile bool _syncAllMicrophones;
     private volatile bool _lockMuteState;
-    private bool? _lockedTargetMute;
     private int _cachedMuteState = -1;
     private int _disposed;
+
+    // Audio-thread state.
+    private bool? _intendedMute;   // last mute state the user saw; survives losing or switching the microphone
+    private bool? _pendingMute;    // explicit request that arrived while no microphone was available
+    private bool? _holdRestoreMute; // state to return to when the Hold shortcut is released
+    private bool _missingReported;
 
     private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
@@ -30,120 +34,85 @@ public class AudioController : IMMNotificationClient, IDisposable
     public event EventHandler<MuteStateChangedEventArgs>? MuteStateChanged;
     public event EventHandler<string>? WarningNotification;
 
-    public AudioController()
+    public AudioController() : this(static () => new WasapiCaptureSource()) { }
+
+    internal AudioController(Func<ICaptureEndpointSource> createSource)
     {
         _workQueue = new AudioWorkQueue();
         try
         {
             _workQueue.InvokeAsync(() =>
             {
-                _enumerator = new MMDeviceEnumerator();
-                try { _enumerator.RegisterEndpointNotificationCallback(this); }
-                catch { _enumerator.Dispose(); _enumerator = null; throw; }
+                _source = createSource();
+                _source.EndpointsChanged += NotifyDevicesChanged;
             }).GetAwaiter().GetResult();
         }
         catch { _workQueue.Dispose(); throw; }
     }
 
     public bool IsMuted => !IsDisposed && Volatile.Read(ref _cachedMuteState) == 1;
-
-    public void SetMute(bool value, bool showOsd = true) => Queue(() => SetMuteOnAudioThread(value, showOsd));
+    public string CurrentDeviceName => Volatile.Read(ref _currentName);
+    public string CurrentDeviceId => Volatile.Read(ref _currentId);
 
     public bool SyncAllMicrophones
     {
         get => _syncAllMicrophones;
         set => _syncAllMicrophones = value;
     }
+
     public bool LockMuteState
     {
         get => _lockMuteState;
         set
         {
             _lockMuteState = value;
-            if (value)
+            if (!value) return;
+            Queue(() =>
             {
-                Queue(() =>
-                {
-                    if (_currentDevice != null)
-                    {
-                        try
-                        {
-                            bool current = _muteState.Current ?? _currentDevice.AudioEndpointVolume.Mute;
-                            _lockedTargetMute = current;
-                            _muteState.RecordLocalChange(current);
-                            Volatile.Write(ref _cachedMuteState, current ? 1 : 0);
-                        }
-                        catch
-                        {
-                        }
-                    }
-                });
-            }
-        }
-    }
-    public string CurrentDeviceName => Volatile.Read(ref _currentName);
-    public string CurrentDeviceId => Volatile.Read(ref _currentId);
-
-    private static readonly Role[] RenderLookupRoles = { Role.Multimedia, Role.Console, Role.Communications };
-
-    public virtual int GetDefaultOutputVolumePercent(int fallback = UiBehavior.DefaultSoundVolume)
-    {
-        int safeFallback = Math.Clamp(fallback, UiBehavior.MinimumSoundVolume, UiBehavior.MaximumSoundVolume);
-        if (IsDisposed) return safeFallback;
-        try
-        {
-            return _workQueue.InvokeAsync(() =>
-            {
-                if (IsDisposed || _enumerator == null) return safeFallback;
-                return TryReadDefaultOutputVolumePercent(_enumerator) ?? safeFallback;
-            }).GetAwaiter().GetResult();
-        }
-        catch
-        {
-            return safeFallback;
+                if (_current == null) return;
+                try { RecordState(_muteState.Current ?? _current.Mute); }
+                catch (Exception ex) { DiagnosticLogger.LogWarning("Mute Lock could not read the microphone: " + ex.Message); }
+            });
         }
     }
 
-    private static int? TryReadDefaultOutputVolumePercent(MMDeviceEnumerator enumerator)
+    /// <summary>
+    /// Sets the mute state. Without a microphone the request is remembered and applied to the next one,
+    /// so "Always Start Muted" still works when a headset appears after MicMute has started.
+    /// </summary>
+    public void SetMute(bool value, bool showOsd = true) => Queue(() => SetMuteOnAudioThread(value, showOsd));
+
+    public void ToggleMute()
     {
-        foreach (Role role in RenderLookupRoles)
+        Queue(() =>
         {
-            try
-            {
-                using MMDevice device = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, role);
-                float scalar = device.AudioEndpointVolume.MasterVolumeLevelScalar;
-                if (float.IsFinite(scalar))
-                {
-                    return Math.Clamp((int)Math.Round(scalar * 100.0f), UiBehavior.MinimumSoundVolume, UiBehavior.MaximumSoundVolume);
-                }
-            }
-            catch
-            {
-            }
-        }
-        return null;
+            _holdRestoreMute = null; // a deliberate toggle wins over a shortcut that is still held
+            if (TryReadMute(out bool current)) SetMuteOnAudioThread(!current, showOsd: true);
+        });
     }
 
-    public Task<List<AudioDevice>> GetCaptureDevicesAsync()
+    /// <summary>Hold shortcut pressed: flips the mute state and remembers what to return to.</summary>
+    public void BeginHold()
     {
-        if (IsDisposed) return Task.FromResult(new List<AudioDevice>());
-        return _workQueue.InvokeAsync(() =>
+        Queue(() =>
         {
-            var devices = new List<AudioDevice>();
-            if (IsDisposed || _enumerator == null) return devices;
-            try
-            {
-                foreach (MMDevice device in _enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active))
-                {
-                    using (device) { devices.Add(new AudioDevice(device.ID, device.FriendlyName)); }
-                }
-            }
-            catch (Exception ex)
-            {
-                WarningNotification?.Invoke(this, "Failed to list audio devices: " + ex.Message);
-                throw;
-            }
-            return devices;
+            if (!TryReadMute(out bool current)) return;
+            _holdRestoreMute ??= current;
+            SetMuteOnAudioThread(!_holdRestoreMute.Value, showOsd: true);
+        });
+    }
+
+    /// <summary>
+    /// Hold shortcut released: returns to the state from before the press. This never flips the current
+    /// state, so another app changing mute meanwhile cannot leave push-to-talk reversed.
+    /// </summary>
+    public void EndHold()
+    {
+        Queue(() =>
+        {
+            if (_holdRestoreMute is not bool restore) return;
+            _holdRestoreMute = null;
+            SetMuteOnAudioThread(restore, showOsd: true);
         });
     }
 
@@ -152,278 +121,236 @@ public class AudioController : IMMNotificationClient, IDisposable
         Queue(() => { _targetDeviceId = deviceId ?? string.Empty; UpdateActiveDevice(); });
     }
 
-    public Task SetTargetDeviceAsync(string deviceId) => IsDisposed ? Task.CompletedTask :
-        _workQueue.InvokeAsync(() => { _targetDeviceId = deviceId ?? string.Empty; UpdateActiveDevice(); });
+    public void ForceUpdateActiveDevice() => Queue(UpdateActiveDevice);
 
-    public void ToggleMute()
+    /// <summary>
+    /// Lists the microphones to choose from. The first entry has an empty ID and means
+    /// "follow the Windows default microphone".
+    /// </summary>
+    public Task<List<AudioDevice>> GetDeviceChoicesAsync()
     {
-        Queue(() =>
+        if (IsDisposed) return Task.FromResult(new List<AudioDevice>());
+        return _workQueue.InvokeAsync(() =>
         {
-            if (_currentDevice == null)
+            var devices = new List<AudioDevice>();
+            if (IsDisposed || _source == null) return devices;
+            foreach (ICaptureEndpoint endpoint in _source.EnumerateActive())
             {
-                UpdateActiveDevice();
-                if (_currentDevice == null)
-                {
-                    DiagnosticLogger.LogWarning("ToggleMute called but no active capture device found.");
-                    WarningNotification?.Invoke(this, "No active audio capture devices found.");
-                    return;
-                }
+                using (endpoint) { devices.Add(new AudioDevice(endpoint.Id, endpoint.Name)); }
             }
-            bool current;
-            try { current = _currentDevice.AudioEndpointVolume.Mute; }
-            catch (Exception ex1)
+            if (devices.Count > 0)
             {
-                DiagnosticLogger.LogWarning("ToggleMute initial read failed: " + ex1.Message);
-                UpdateActiveDevice();
-                if (_currentDevice == null)
-                {
-                    DiagnosticLogger.LogWarning("ToggleMute retry failed: no active device.");
-                    WarningNotification?.Invoke(this, "No active audio capture devices found.");
-                    return;
-                }
-                try { current = _currentDevice.AudioEndpointVolume.Mute; }
-                catch (Exception ex2)
-                {
-                    DiagnosticLogger.LogWarning("ToggleMute retry read failed: " + ex2.Message);
-                    current = _muteState.Current ?? false; 
-                }
+                using ICaptureEndpoint? fallback = _source.FindDefault();
+                devices.Insert(0, new AudioDevice(string.Empty, fallback == null ? "Windows default" : $"Windows default ({fallback.Name})"));
             }
-            SetMuteOnAudioThread(!current, showOsd: true);
+            return devices;
         });
     }
 
-    public void ForceUpdateActiveDevice() => Queue(UpdateActiveDevice);
-
-    private void SetMuteOnAudioThread(bool value, bool showOsd = true)
+    private void SetMuteOnAudioThread(bool value, bool showOsd)
     {
         if (IsDisposed) return;
-        _lockedTargetMute = value;
-        if (_currentDevice == null)
+        if (_current == null) UpdateActiveDevice();
+        if (_current == null)
         {
-            UpdateActiveDevice();
-            if (_currentDevice == null) return;
+            _pendingMute = value;
+            return;
         }
-        try
+
+        _pendingMute = null;
+        _intendedMute = value;
+        bool? before = _muteState.Current;
+        Exception? failure = null;
+        for (int attempt = 0; attempt < 2; attempt++)
         {
-            _currentDevice.AudioEndpointVolume.Mute = value;
-            if (_syncAllMicrophones) ApplySyncToAllEndpoints(value, _currentDevice.ID);
-            if (_muteState.RecordLocalChange(value))
-            {
-                Volatile.Write(ref _cachedMuteState, value ? 1 : 0);
-                MuteStateChanged?.Invoke(this, new MuteStateChangedEventArgs(value, showOsd));
-            }
-        }
-        catch (Exception ex)
-        {
+            if (_current == null) break;
             try
             {
-                UpdateActiveDevice();
-                if (_currentDevice != null)
-                {
-                    _currentDevice.AudioEndpointVolume.Mute = value;
-                    if (_syncAllMicrophones) ApplySyncToAllEndpoints(value, _currentDevice.ID);
-                    if (_muteState.RecordLocalChange(value))
-                    {
-                        Volatile.Write(ref _cachedMuteState, value ? 1 : 0);
-                        MuteStateChanged?.Invoke(this, new MuteStateChangedEventArgs(value, showOsd));
-                    }
-                    return;
-                }
+                _current.Mute = value;
+                if (_syncAllMicrophones) ApplyToOtherMicrophones(value, _current.Id);
+                RecordState(value);
+                if (before != value) MuteStateChanged?.Invoke(this, new MuteStateChangedEventArgs(value, showOsd));
+                return;
             }
-            catch (Exception retryEx) { DiagnosticLogger.LogError("Retry SetMuteOnAudioThread failed", retryEx); }
-            WarningNotification?.Invoke(this, "Failed to set mute state: " + ex.Message);
-        }
-    }
-
-    private void ApplySyncToAllEndpoints(bool value, string excludeDeviceId)
-    {
-        if (IsDisposed || _enumerator == null) return;
-        try
-        {
-            foreach (MMDevice device in _enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active))
+            catch (Exception ex)
             {
-                using (device)
+                failure = ex;
+                if (attempt == 0) UpdateActiveDevice(); // the endpoint may have been invalidated; rebind once
+            }
+        }
+        DiagnosticLogger.LogError("Setting the mute state failed", failure);
+        WarningNotification?.Invoke(this, "Failed to set mute state: " + (failure?.Message ?? NoMicrophoneMessage));
+    }
+
+    private bool TryReadMute(out bool muted)
+    {
+        muted = false;
+        if (_current == null) UpdateActiveDevice();
+        for (int attempt = 0; _current != null && attempt < 2; attempt++)
+        {
+            try { muted = _current.Mute; return true; }
+            catch (Exception ex)
+            {
+                DiagnosticLogger.LogWarning("Reading the mute state failed: " + ex.Message);
+                if (attempt == 0) UpdateActiveDevice();
+            }
+        }
+        if (_current != null && _muteState.Current is bool known) { muted = known; return true; }
+        WarningNotification?.Invoke(this, NoMicrophoneMessage);
+        return false;
+    }
+
+    private void ApplyToOtherMicrophones(bool value, string activeId)
+    {
+        if (IsDisposed || _source == null) return;
+        try
+        {
+            foreach (ICaptureEndpoint endpoint in _source.EnumerateActive())
+            {
+                using (endpoint)
                 {
-                    if (string.Equals(device.ID, excludeDeviceId, StringComparison.OrdinalIgnoreCase)) continue;
-                    try { device.AudioEndpointVolume.Mute = value; } catch { }
+                    if (string.Equals(endpoint.Id, activeId, StringComparison.OrdinalIgnoreCase)) continue;
+                    try { endpoint.Mute = value; }
+                    catch (Exception ex) { DiagnosticLogger.LogWarning("Sync All Mics skipped a microphone: " + ex.Message); }
                 }
             }
         }
-        catch (Exception ex)
-        {
-            DiagnosticLogger.LogWarning("SyncAllMicrophones enumeration failed: " + ex.Message);
-        }
-    }
-
-    private static MMDevice? TryFindFallbackEndpoint(MMDeviceEnumerator enumerator)
-    {
-        try { return enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Communications); } catch { }
-        try { return enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Console); } catch { }
-        try { return enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Multimedia); } catch { }
-        try
-        {
-            var endpoints = enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active);
-            if (endpoints.Count > 0) return endpoints[0];
-        }
-        catch { }
-        return null;
+        catch (Exception ex) { DiagnosticLogger.LogWarning("Sync All Mics could not list microphones: " + ex.Message); }
     }
 
     private void UpdateActiveDevice()
     {
-        if (IsDisposed) return;
-        MMDevice? candidate = null;
-        if (_enumerator != null)
-        {
-            if (!string.IsNullOrEmpty(_targetDeviceId))
-            {
-                try
-                {
-                    candidate = _enumerator.GetDevice(_targetDeviceId);
-                    if (candidate.State != DeviceState.Active) { candidate.Dispose(); candidate = null; }
-                }
-                catch { candidate?.Dispose(); candidate = null; }
-            }
-            candidate ??= TryFindFallbackEndpoint(_enumerator);
-        }
-        if (candidate == null)
-        {
-            try
-            {
-                var fresh = new MMDeviceEnumerator();
-                candidate = TryFindFallbackEndpoint(fresh);
-                if (candidate != null)
-                {
-                    try { _enumerator?.UnregisterEndpointNotificationCallback(this); } catch { }
-                    try { _enumerator?.Dispose(); } catch { }
-                    _enumerator = fresh;
-                    try { _enumerator.RegisterEndpointNotificationCallback(this); } catch { }
-                }
-                else
-                {
-                    fresh.Dispose();
-                }
-            }
-            catch { }
-        }
+        if (IsDisposed || _source == null) return;
+        ICaptureEndpoint? candidate = _targetDeviceId.Length > 0 ? _source.FindActiveById(_targetDeviceId) : null;
+        candidate ??= _source.FindDefault();
 
-        // Do not activate a second endpoint-volume listener merely to inspect the candidate.
-        if (candidate != null && _currentDevice != null && _volumeHandler != null)
-        {
-            try
-            {
-                if (_currentDevice.State == DeviceState.Active && string.Equals(candidate.ID, _currentId, StringComparison.OrdinalIgnoreCase))
-                {
-                    bool muted = _currentDevice.AudioEndpointVolume.Mute; // also detects invalidated audio-service objects
-                    if (_lockMuteState && _lockedTargetMute is bool lockedMuted && muted != lockedMuted)
-                    {
-                        _currentDevice.AudioEndpointVolume.Mute = lockedMuted;
-                        muted = lockedMuted;
-                    }
-                    else
-                    {
-                        _lockedTargetMute = muted;
-                    }
-                    if (_syncAllMicrophones) ApplySyncToAllEndpoints(muted, candidate.ID);
-                    string name = candidate.FriendlyName;
-                    bool changed = _muteState.Current != muted || name != _currentName;
-                    Volatile.Write(ref _currentName, name);
-                    _muteState.RecordLocalChange(muted);
-                    Volatile.Write(ref _cachedMuteState, muted ? 1 : 0);
-                    candidate.Dispose();
-                    if (changed) MuteStateChanged?.Invoke(this, new MuteStateChangedEventArgs(muted, false));
-                    return;
-                }
-            }
-            catch (Exception ex) { DiagnosticLogger.LogWarning("Current endpoint invalidated, will rebind: " + ex.Message); }
-        }
+        if (candidate != null && _current != null && TryRefreshCurrent(candidate)) return;
 
         DetachCurrentDevice();
-        _currentDevice = candidate;
         if (candidate == null)
         {
-            WarningNotification?.Invoke(this, "No active audio capture devices found.");
+            if (!_missingReported) WarningNotification?.Invoke(this, NoMicrophoneMessage);
+            _missingReported = true;
             MuteStateChanged?.Invoke(this, new MuteStateChangedEventArgs(false, false));
             return;
         }
+        _missingReported = false;
+        Bind(candidate);
+    }
+
+    /// <summary>Re-reads the microphone already in use. Returns false when it must be bound again.</summary>
+    private bool TryRefreshCurrent(ICaptureEndpoint candidate)
+    {
         try
         {
-            Volatile.Write(ref _currentId, candidate.ID);
-            Volatile.Write(ref _currentName, candidate.FriendlyName);
-            MMDevice expected = candidate;
-            _volumeHandler = data => OnVolumeNotification(expected, data.Muted);
-            candidate.AudioEndpointVolume.OnVolumeNotification += _volumeHandler;
-            bool muted = candidate.AudioEndpointVolume.Mute;
-            if (_lockMuteState && _lockedTargetMute is bool lockedRebindMuted && muted != lockedRebindMuted)
+            if (!string.Equals(candidate.Id, _currentId, StringComparison.OrdinalIgnoreCase) || !_current!.IsActive) return false;
+            bool muted = _current.Mute; // also detects endpoints invalidated by the audio service
+            if (_lockMuteState && _intendedMute is bool locked && locked != muted)
             {
-                candidate.AudioEndpointVolume.Mute = lockedRebindMuted;
-                muted = lockedRebindMuted;
+                _current.Mute = locked;
+                muted = locked;
             }
-            else
+            if (_syncAllMicrophones) ApplyToOtherMicrophones(muted, _currentId);
+            string name = candidate.Name;
+            bool changed = _muteState.Current != muted || name != _currentName;
+            Volatile.Write(ref _currentName, name);
+            RecordState(muted);
+            if (changed) MuteStateChanged?.Invoke(this, new MuteStateChangedEventArgs(muted, false));
+            candidate.Dispose();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLogger.LogWarning("Current microphone was invalidated and will be bound again: " + ex.Message);
+            return false;
+        }
+    }
+
+    private void Bind(ICaptureEndpoint endpoint)
+    {
+        bool? previous = _intendedMute;
+        _current = endpoint;
+        try
+        {
+            Volatile.Write(ref _currentId, endpoint.Id);
+            Volatile.Write(ref _currentName, endpoint.Name);
+            endpoint.Subscribe(muted => OnMuteNotification(endpoint, muted));
+            bool muted = endpoint.Mute;
+
+            // A muted user stays muted on the new microphone. The reverse is never forced, because that
+            // would unmute a microphone someone muted on purpose; only an explicit request or Mute Lock may.
+            bool? required = _pendingMute ?? (_lockMuteState || previous == true ? previous : null);
+            if (required is bool value && value != muted)
             {
-                _lockedTargetMute = muted;
+                try
+                {
+                    endpoint.Mute = value;
+                    muted = value;
+                }
+                catch (Exception ex)
+                {
+                    // Show the real state rather than pretending the microphone is muted.
+                    DiagnosticLogger.LogError("Could not carry the mute state to the new microphone", ex);
+                    WarningNotification?.Invoke(this, "Could not change the new microphone: " + ex.Message);
+                }
             }
-            if (_syncAllMicrophones) ApplySyncToAllEndpoints(muted, candidate.ID);
-            _muteState.RecordLocalChange(muted);
-            Volatile.Write(ref _cachedMuteState, muted ? 1 : 0);
-            MuteStateChanged?.Invoke(this, new MuteStateChangedEventArgs(muted, false));
+            bool wasRequested = _pendingMute.HasValue;
+            _pendingMute = null;
+            if (_syncAllMicrophones) ApplyToOtherMicrophones(muted, endpoint.Id);
+            RecordState(muted);
+            // If switching microphones changed what the user last saw, tell them.
+            bool showOsd = !wasRequested && previous is bool before && before != muted;
+            MuteStateChanged?.Invoke(this, new MuteStateChangedEventArgs(muted, showOsd));
         }
         catch (Exception ex)
         {
             DetachCurrentDevice();
+            DiagnosticLogger.LogError("Microphone could not be initialized", ex);
             WarningNotification?.Invoke(this, "Failed to initialize microphone: " + ex.Message);
             MuteStateChanged?.Invoke(this, new MuteStateChangedEventArgs(false, false));
         }
     }
 
-    private void OnVolumeNotification(MMDevice expected, bool muted)
+    private void OnMuteNotification(ICaptureEndpoint source, bool muted)
     {
         // Never read COM or wait for the UI from this callback: unregister/dispose may wait for it.
         Queue(() =>
         {
-            if (!ReferenceEquals(expected, _currentDevice)) return;
+            if (!ReferenceEquals(source, _current)) return;
             try
             {
-                if (_lockMuteState && (_lockedTargetMute ?? _muteState.Current) is bool lockedMuted && muted != lockedMuted)
+                if (_lockMuteState && (_intendedMute ?? _muteState.Current) is bool locked && muted != locked)
                 {
-                    expected.AudioEndpointVolume.Mute = lockedMuted;
-                    if (_syncAllMicrophones) ApplySyncToAllEndpoints(lockedMuted, expected.ID);
-                    _muteState.RecordLocalChange(lockedMuted);
-                    Volatile.Write(ref _cachedMuteState, lockedMuted ? 1 : 0);
+                    source.Mute = locked;
+                    if (_syncAllMicrophones) ApplyToOtherMicrophones(locked, source.Id);
+                    RecordState(locked);
                     return;
                 }
-                if (!_muteState.TryApplyNotification(muted, () => expected.AudioEndpointVolume.Mute, out bool current)) return;
-                _lockedTargetMute = current;
-                if (_syncAllMicrophones) ApplySyncToAllEndpoints(current, expected.ID);
-                Volatile.Write(ref _cachedMuteState, current ? 1 : 0);
+                if (!_muteState.TryApplyNotification(muted, () => source.Mute, out bool current)) return;
+                RecordState(current);
+                if (_syncAllMicrophones) ApplyToOtherMicrophones(current, source.Id);
                 MuteStateChanged?.Invoke(this, new MuteStateChangedEventArgs(current, true));
             }
             catch (Exception ex) { WarningNotification?.Invoke(this, "Could not read microphone state: " + ex.Message); }
         });
     }
 
-    private void Queue(Action action)
+    private void RecordState(bool muted)
     {
-        if (IsDisposed) return;
-        Task queued = _workQueue.InvokeAsync(() => { if (!IsDisposed) action(); });
-        _ = queued.ContinueWith(task =>
-            System.Diagnostics.Trace.WriteLine("Audio operation failed: " + task.Exception?.GetBaseException()),
-            TaskContinuationOptions.OnlyOnFaulted);
+        _intendedMute = muted;
+        _muteState.RecordLocalChange(muted);
+        Volatile.Write(ref _cachedMuteState, muted ? 1 : 0);
     }
 
     private void DetachCurrentDevice()
     {
-        MMDevice? previous = _currentDevice;
-        AudioEndpointVolumeNotificationDelegate? handler = _volumeHandler;
-        _currentDevice = null;
-        _volumeHandler = null;
+        ICaptureEndpoint? previous = _current;
+        _current = null;
         Volatile.Write(ref _currentId, string.Empty);
         Volatile.Write(ref _currentName, "No Device");
         Volatile.Write(ref _cachedMuteState, -1);
         _muteState.Reset();
-        if (previous == null) return;
-        try { if (handler != null) previous.AudioEndpointVolume.OnVolumeNotification -= handler; } catch (Exception ex) { DiagnosticLogger.LogError("Failed to unsubscribe OnVolumeNotification", ex); }
-        try { previous.Dispose(); } catch (Exception ex) { DiagnosticLogger.LogError("Failed to dispose MMDevice", ex); }
+        previous?.Dispose();
     }
 
     private void NotifyDevicesChanged()
@@ -435,25 +362,13 @@ public class AudioController : IMMNotificationClient, IDisposable
         });
     }
 
-    public void OnDeviceStateChanged(string deviceId, DeviceState newState) => NotifyDevicesChanged();
-    public void OnDeviceAdded(string deviceId) => NotifyDevicesChanged();
-    public void OnDeviceRemoved(string deviceId) => NotifyDevicesChanged();
-    public void OnDefaultDeviceChanged(DataFlow flow, Role role, string defaultDeviceId)
+    private void Queue(Action action)
     {
-        if (flow == DataFlow.Capture && (role == Role.Communications || role == Role.Console || role == Role.Multimedia))
-            NotifyDevicesChanged();
-    }
-    private static readonly Guid PkeyDeviceFriendlyNameFmtId = new(0xa45c254e, 0xdf1c, 0x4efd, 0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0);
-    private static readonly Guid PkeyDeviceInterfaceFriendlyNameFmtId = new(0x026e516e, 0xb814, 0x414b, 0x83, 0xcd, 0x85, 0x6d, 0x6f, 0xef, 0x48, 0x22);
-
-    public void OnPropertyValueChanged(string deviceId, PropertyKey key)
-    {
-        bool isFriendlyNameChange = (key.formatId == PkeyDeviceFriendlyNameFmtId && key.propertyId == 14)
-            || (key.formatId == PkeyDeviceInterfaceFriendlyNameFmtId && key.propertyId == 2);
-        if (isFriendlyNameChange && string.Equals(deviceId, CurrentDeviceId, StringComparison.OrdinalIgnoreCase))
-        {
-            NotifyDevicesChanged();
-        }
+        if (IsDisposed) return;
+        Task queued = _workQueue.InvokeAsync(() => { if (!IsDisposed) action(); });
+        _ = queued.ContinueWith(task =>
+            DiagnosticLogger.LogError("Audio operation failed", task.Exception?.GetBaseException()),
+            TaskContinuationOptions.OnlyOnFaulted);
     }
 
     public void Dispose()
@@ -464,24 +379,24 @@ public class AudioController : IMMNotificationClient, IDisposable
         WarningNotification = null;
         Task cleanup = _workQueue.InvokeAsync(() =>
         {
-            try { _enumerator?.UnregisterEndpointNotificationCallback(this); } catch (Exception ex) { DiagnosticLogger.LogError("Failed to unregister notification callback", ex); }
+            // Quitting while the Hold shortcut is down must not leave push-to-talk open.
+            if (_holdRestoreMute is bool restore && _current != null)
+            {
+                try { _current.Mute = restore; } catch (Exception ex) { DiagnosticLogger.LogError("Could not restore the mute state on exit", ex); }
+            }
             DetachCurrentDevice();
-            try { _enumerator?.Dispose(); } catch (Exception ex) { DiagnosticLogger.LogError("Failed to dispose enumerator", ex); }
-            _enumerator = null;
+            _source?.Dispose();
+            _source = null;
         });
         bool finished;
         try { finished = cleanup.Wait(TimeSpan.FromMilliseconds(100)); }
         catch (AggregateException ex)
         {
-            System.Diagnostics.Trace.WriteLine("Audio cleanup failed: " + ex.GetBaseException());
+            DiagnosticLogger.LogError("Audio cleanup failed", ex.GetBaseException());
             finished = true;
         }
         if (finished) _workQueue.Dispose();
-        else _ = cleanup.ContinueWith(task =>
-        {
-            if (task.IsFaulted) System.Diagnostics.Trace.WriteLine("Audio cleanup failed: " + task.Exception?.GetBaseException());
-            _workQueue.Dispose();
-        }, TaskScheduler.Default);
+        else _ = cleanup.ContinueWith(_ => _workQueue.Dispose(), TaskScheduler.Default);
         GC.SuppressFinalize(this);
     }
 }

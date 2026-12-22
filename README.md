@@ -34,7 +34,7 @@
 
 ---
 
-MicMute toggles your Windows microphone mute state directly through **WASAPI** — it **never records, captures, or transmits audio**, has zero telemetry, and trims its working-set memory when minimized to the system tray.
+MicMute toggles your Windows microphone mute state directly through **WASAPI** — it **never records, captures, or transmits audio**, has zero telemetry, and sleeps completely between key presses while it sits in the system tray.
 
 ## 📸 Screenshots
 
@@ -78,29 +78,35 @@ Or download the official **`.NET Desktop Runtime 8.0 (x64)`** installer directly
 ## ✨ Features
 
 - **In-Game & Anti-Cheat Ready Hotkeys**
-  - Combines a low-level keyboard hook, Raw Input, and physical key polling so shortcuts trigger reliably without blocking the key from the foreground app.
+  - Combines a low-level keyboard hook with Raw Input so shortcuts trigger reliably without blocking the key from the foreground app. A key-state check runs only while the shortcut is held, or for mouse-button shortcuts.
   - Supports **keyboard combinations** and **mouse buttons** (`Middle Click`, `Mouse 4`, `Mouse 5`).
-  - Switch between **Toggle** mode and **Hold** mode (**Push-to-Talk / Push-to-Mute**).
+  - Switch between **Toggle** mode and **Hold** mode (**Push-to-Talk / Push-to-Mute**). Releasing the key always returns to the state from before the press.
   - Dedicated non-typing keys work even while holding movement keys (e.g., sprinting or crouching in-game).
   - Optional **Run as Administrator** elevates hotkey reliability over admin apps and protected games.
+- **Stays Muted When It Matters**
+  - If you are muted and plug in or switch to another microphone, that one is muted too.
+  - **Always Muted** at startup also covers a headset that connects after MicMute has started.
 - **Minimalist Circular OSD**
   - Crisp, theme-aware circular HUD showing **ACTIVE** or **MUTED** (with an instant coral-red slash on frame 1).
   - Configurable duration from **`0.1s` to `30.0s`** (slider or direct keycap input with `Esc` to revert).
   - **Screen Placement selector**: choose **Center**, **Bottom** *(keeps game crosshairs clear)*, or **Top**.
+  - Animations are light on the CPU, never use the graphics card, and follow the Windows **Animation effects** setting.
 - **Power-User App Menu (`MicMute ▾`)**
   - **Startup State**: choose `Keep Last`, `Always Muted`, or `Always Live` on launch.
   - **Sync All Mics**: mute and unmute every active capture microphone together.
   - **Mute Lock**: blocks Discord, games, or other apps from silently changing your mute state.
   - Active power modes appear as subtle **hero chips** (`Mute Lock`, `All Mics`) right under the main button.
-  - Built-in **Check for Updates...** checks GitHub Releases automatically.
+  - Checks GitHub Releases for updates and asks before downloading or installing one.
+  - **Windows default** in the microphone list follows whichever microphone Windows is using.
 - **Acoustic Chime & Volume Control**
-  - Optional mute/unmute audio feedback with a **`0%–100%`** volume slider and instant chime preview on mouse release.
+  - Optional mute/unmute audio feedback with a volume slider (**`0%–100%`** of the Windows volume) and instant chime preview on mouse release.
 - **Fast System Tray Integration**
   - **Single left-click** the tray icon to open or restore the control panel.
   - **Right-click** for a sleek `192px` dark/light menu showing dynamic **Mute Mic / Unmute Mic** status, your live shortcut hint, **Open App**, and **Quit**.
 - **Privacy & Portable Mode**
   - Pure WASAPI endpoint mute toggling — never accesses or records microphone audio.
   - Stores settings in `%APPDATA%\MicMute\settings.json` by default, or switch to **Portable Mode** by placing an empty `portable.flag` file next to `MicMute.exe`.
+  - Keeps the previous settings in `settings.json.bak` and restores them if the file is damaged. Problems are recorded in a small `error.log` in the same folder.
   - Release provenance and signing details are documented in [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md).
 
 ---
@@ -133,7 +139,7 @@ cd MicMute
 # Build solution (Release)
 dotnet build MicMute.sln -c Release
 
-# Run all 112 automated unit & UI regression tests
+# Run all automated unit & UI regression tests (they use fake microphones and never change yours)
 dotnet run --project tests/MicMute.Tests/MicMute.Tests.csproj -c Release
 ```
 
@@ -156,7 +162,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\publish.ps1 -SelfContained
 
 ```mermaid
 graph LR
-    Input[Keyboard & Mouse Hook / Raw Input / Poll] --> Main[MicMute UI]
+    Input[Keyboard Hook / Raw Input / Mouse Poll] --> Main[MicMute UI]
     Panel[Control Panel & Tray Menu] --> Main
     Main --> Audio[AudioController]
     Audio --> WASAPI[Windows Capture Endpoint via WASAPI]
@@ -169,18 +175,18 @@ graph LR
 
 ```text
 MicMute/
-├── .github/workflows/        # Automated CI (build + 112 tests) & GitHub Release packaging
+├── .github/workflows/        # Automated CI (build + tests) & GitHub Release packaging
 ├── docs/screenshots/         # README logo and high-DPI UI showcase screenshots
 ├── scripts/                  # Build, test, publish, unblock, and diagnostic runner scripts
 ├── src/MicMute/
-│   ├── Assets/               # App icon (app.ico), UAC manifest, and mute/unmute WAV chimes
+│   ├── Assets/               # App icon (app.ico), UAC manifest, Figtree typeface, and mute/unmute WAV chimes
 │   ├── Audio/                # WASAPI AudioController, device tracking, chime playback, STA queue
-│   ├── Hotkeys/              # 3-engine HotkeyManager, HotkeyState, RawKeyboardPacket
+│   ├── Hotkeys/              # Event-driven HotkeyManager, HotkeyState, RawKeyboardPacket
 │   ├── Platform/             # StartupManager, AdminManager, single-instance mutex, diagnostics
 │   ├── Settings/             # AppSettings, JSON codec, debounced SettingsStore & portable mode
 │   ├── UI/                   # App, MainWindow, OsdWindow (WPF XAML + C#), UiBehavior
 │   └── MicMute.csproj
-├── tests/MicMute.Tests/      # 112 automated regression tests (audio, hotkeys, settings, UI)
+├── tests/MicMute.Tests/      # Automated regression tests (audio, mute safety, hotkeys, settings, updater, UI)
 ├── LICENSE                   # MIT License
 └── MicMute.sln
 ```
@@ -198,3 +204,5 @@ dotnet run --project tests/MicMute.Tests/MicMute.Tests.csproj -c Release
 ## 📄 License
 
 MicMute is licensed under the [MIT License](LICENSE).
+
+The built-in typeface is [Figtree](https://github.com/erikdkennedy/figtree), Copyright 2022 The Figtree Project Authors, licensed under the [SIL Open Font License 1.1](https://openfontlicense.org).

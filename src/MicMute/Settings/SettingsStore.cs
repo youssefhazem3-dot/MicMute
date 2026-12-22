@@ -9,7 +9,16 @@ namespace MicMute;
 /// <summary>Thread-safe settings cache and isolated persistence implementation.</summary>
 public sealed class SettingsStore : IDisposable
 {
+    internal const string SettingsFileName = "settings.json";
+    /// <summary>The version before the last save; used when settings.json is damaged or unreadable.</summary>
+    internal const string BackupFileName = "settings.json.bak";
+    /// <summary>A copy of a settings file that could not be used, kept so nothing is ever lost.</summary>
+    internal const string RescuedFileName = "settings.unreadable.json";
+
     private const int SaveDelayMilliseconds = 200;
+    private const int ReadAttempts = 10;
+    private const int ReadRetryMilliseconds = 50;
+
     private readonly object _sync = new();
     private readonly string _defaultFolder;
     private readonly string _appDirectory;
@@ -18,6 +27,8 @@ public sealed class SettingsStore : IDisposable
     private AppSettings? _cachedSettings;
     private PendingSave? _pendingSave;
     private Exception? _lastSaveFailure;
+    private string? _loadWarning;
+    private bool _rescueBeforeSave;
     private bool _disposed;
     private string? _activeFolder;
 
@@ -32,6 +43,17 @@ public sealed class SettingsStore : IDisposable
     }
 
     public event EventHandler<string>? SaveFailed;
+
+    /// <summary>Tells the user once when the settings could not be loaded normally; otherwise null.</summary>
+    public string? TakeLoadWarning()
+    {
+        lock (_sync)
+        {
+            string? warning = _loadWarning;
+            _loadWarning = null;
+            return warning;
+        }
+    }
 
     public string GetDataFolderPath()
     {
@@ -58,9 +80,10 @@ public sealed class SettingsStore : IDisposable
         lock (_sync)
         {
             ThrowIfDisposed();
+            LoadNoLock(); // never replace a file that has not been looked at yet
             AppSettings normalized = SettingsCodec.Normalize(settings);
             string settingsFile = GetSettingsFilePathNoLock();
-            if (_cachedSettings is not null && _cachedSettings == normalized && _pendingSave is null && _lastSaveFailure is null && File.Exists(settingsFile))
+            if (_cachedSettings == normalized && _pendingSave is null && _lastSaveFailure is null && File.Exists(settingsFile))
             {
                 return;
             }
@@ -95,12 +118,11 @@ public sealed class SettingsStore : IDisposable
             lock (_sync)
             {
                 ThrowIfDisposed();
-                persistFailure = PersistBeforeLocationChangeNoLock(out failureMessage);
+                _saveTimer.Change(Timeout.Infinite, Timeout.Infinite);
+                persistFailure = PersistPendingNoLock(out failureMessage);
                 if (persistFailure is null)
                 {
-                    bool isDefault = PathsEqual(destination, _defaultFolder);
-                    AppSettings moved = LoadNoLock() with { CustomDataPath = isDefault ? string.Empty : destination, UsePortableMode = false };
-                    MoveSettingsNoLock(destination, moved, !isDefault, removePortableArtifacts: true);
+                    MoveSettingsNoLock(destination, LoadNoLock(), writeLocationPointer: !PathsEqual(destination, _defaultFolder));
                 }
             }
         }
@@ -120,7 +142,7 @@ public sealed class SettingsStore : IDisposable
             AppSettings defaults = new();
             try
             {
-                AtomicWrite(settingsFile, SettingsCodec.Serialize(defaults));
+                WriteSettingsFileNoLock(settingsFile, defaults);
                 _pendingSave = null;
                 _lastSaveFailure = null;
                 _saveTimer.Change(Timeout.Infinite, Timeout.Infinite);
@@ -157,47 +179,76 @@ public sealed class SettingsStore : IDisposable
     {
         if (_cachedSettings is not null) return _cachedSettings;
         string path = GetSettingsFilePathNoLock();
-        if (File.Exists(path))
+        FileState state = TryReadSettings(path, ReadAttempts, out AppSettings? settings);
+        if (state == FileState.Valid) return _cachedSettings = settings!;
+        if (state == FileState.Missing) return _cachedSettings = new AppSettings(); // first start, or deleted on purpose
+
+        // An unusable file must never be silently replaced: keep a copy before the next save.
+        _rescueBeforeSave = true;
+        if (TryReadSettings(BackupPathFor(path), 1, out AppSettings? backup) == FileState.Valid)
+        {
+            _loadWarning = "Your settings file could not be read, so the previous version was restored.";
+            DiagnosticLogger.LogError($"Settings file was {state}; restored from the backup.");
+            if (state == FileState.Damaged) // a locked file may still hold newer settings; leave it alone
+            {
+                _pendingSave = new PendingSave(path, backup!);
+                _saveTimer.Change(SaveDelayMilliseconds, Timeout.Infinite);
+            }
+            return _cachedSettings = backup!;
+        }
+
+        _loadWarning = $"Could not read your settings, so defaults are in use. Your old file is kept as {RescuedFileName}.";
+        DiagnosticLogger.LogError($"Settings file was {state} and there was no usable backup.");
+        return _cachedSettings = new AppSettings();
+    }
+
+    /// <summary>Reads one settings file, waiting briefly for a program that has it locked (antivirus, backup).</summary>
+    private static FileState TryReadSettings(string path, int attempts, out AppSettings? settings)
+    {
+        settings = null;
+        for (int attempt = 1; ; attempt++)
         {
             try
             {
-                _cachedSettings = SettingsCodec.Deserialize(File.ReadAllText(path));
-                return _cachedSettings;
+                if (!File.Exists(path)) return FileState.Missing;
+                string json = File.ReadAllText(path);
+                return SettingsCodec.LooksLikeMicMuteSettings(json) && SettingsCodec.TryDeserialize(json, out settings)
+                    ? FileState.Valid : FileState.Damaged;
             }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt >= attempts) return FileState.Locked;
+                Thread.Sleep(ReadRetryMilliseconds);
+            }
         }
-
-        _cachedSettings = new AppSettings();
-        return _cachedSettings;
     }
 
-    private Exception? PersistBeforeLocationChangeNoLock(out string? message)
+    private void MoveSettingsNoLock(string destinationFolder, AppSettings settings, bool writeLocationPointer)
     {
-        _saveTimer.Change(Timeout.Infinite, Timeout.Infinite);
-        return PersistPendingNoLock(out message);
-    }
-
-    private void MoveSettingsNoLock(string destinationFolder, AppSettings settings, bool? writeLocationPointer, bool removePortableArtifacts)
-    {
-        string destinationSettings = Path.Combine(destinationFolder, "settings.json");
-        string sourceSettings = Path.Combine(_appDirectory, "settings.json");
+        string destinationSettings = Path.Combine(destinationFolder, SettingsFileName);
+        string sourceSettings = Path.Combine(_appDirectory, SettingsFileName);
         string portableFlag = Path.Combine(_appDirectory, "portable.flag");
+        if (File.Exists(destinationSettings) && !IsMicMuteSettingsFile(destinationSettings))
+        {
+            throw new IOException("That folder already has another program's settings.json. Choose a different folder.");
+        }
+        bool removeSource = !PathsEqual(destinationSettings, sourceSettings) && IsMicMuteSettingsFile(sourceSettings);
         FileSnapshot destinationBefore = FileSnapshot.Capture(destinationSettings);
-        FileSnapshot sourceBefore = FileSnapshot.Capture(sourceSettings);
+        FileSnapshot sourceBefore = removeSource ? FileSnapshot.Capture(sourceSettings) : new FileSnapshot(false, null);
         FileSnapshot pointerBefore = FileSnapshot.Capture(_locationPointerFile);
         bool flagBefore = File.Exists(portableFlag);
 
         try
         {
             AtomicWrite(destinationSettings, SettingsCodec.Serialize(settings));
-            if (writeLocationPointer == true) AtomicWrite(_locationPointerFile, destinationFolder);
-            else if (writeLocationPointer == false && File.Exists(_locationPointerFile)) File.Delete(_locationPointerFile);
+            if (writeLocationPointer) AtomicWrite(_locationPointerFile, destinationFolder);
+            else if (File.Exists(_locationPointerFile)) File.Delete(_locationPointerFile);
 
-            if (removePortableArtifacts)
+            if (flagBefore) File.Delete(portableFlag);
+            if (removeSource)
             {
-                if (flagBefore) File.Delete(portableFlag);
-                if (!PathsEqual(destinationSettings, sourceSettings) && File.Exists(sourceSettings)) File.Delete(sourceSettings);
+                File.Delete(sourceSettings);
+                File.Delete(BackupPathFor(sourceSettings));
             }
 
             _cachedSettings = settings;
@@ -208,7 +259,7 @@ public sealed class SettingsStore : IDisposable
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             RestoreSnapshot(destinationSettings, destinationBefore);
-            RestoreSnapshot(sourceSettings, sourceBefore);
+            if (removeSource) RestoreSnapshot(sourceSettings, sourceBefore);
             RestoreSnapshot(_locationPointerFile, pointerBefore);
             RestorePortableFlag(portableFlag, flagBefore);
             throw ToIOException("Could not change the settings storage location.", exception);
@@ -218,10 +269,19 @@ public sealed class SettingsStore : IDisposable
     private string GetDataFolderPathNoLock()
     {
         if (_activeFolder is not null) return _activeFolder;
-        string portableSettings = Path.Combine(_appDirectory, "settings.json");
-        _activeFolder = File.Exists(Path.Combine(_appDirectory, "portable.flag")) || File.Exists(portableSettings)
-            ? _appDirectory : GetConfiguredCustomFolderNoLock() ?? _defaultFolder;
+        // Portable mode: the flag file, or settings that MicMute itself wrote next to the exe. A settings.json
+        // that belongs to another program in the same folder must be left alone.
+        bool portable = File.Exists(Path.Combine(_appDirectory, "portable.flag"))
+            || IsMicMuteSettingsFile(Path.Combine(_appDirectory, SettingsFileName));
+        _activeFolder = portable ? _appDirectory : GetConfiguredCustomFolderNoLock() ?? _defaultFolder;
         return _activeFolder;
+    }
+
+    private static bool IsMicMuteSettingsFile(string path)
+    {
+        try { return File.Exists(path) && SettingsCodec.LooksLikeMicMuteSettings(File.ReadAllText(path)); }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
     }
 
     private string? GetConfiguredCustomFolderNoLock()
@@ -230,13 +290,18 @@ public sealed class SettingsStore : IDisposable
         {
             if (!File.Exists(_locationPointerFile)) return null;
             string configured = File.ReadAllText(_locationPointerFile).Trim();
-            return !string.IsNullOrWhiteSpace(configured) && Directory.Exists(configured) ? Path.GetFullPath(configured) : null;
+            if (string.IsNullOrWhiteSpace(configured)) return null;
+            if (Directory.Exists(configured)) return Path.GetFullPath(configured);
+            _loadWarning = $"Your settings folder is not available ({configured}), so the default folder is in use.";
+            return null;
         }
         catch (IOException) { return null; }
         catch (UnauthorizedAccessException) { return null; }
     }
 
-    private string GetSettingsFilePathNoLock() => Path.Combine(GetDataFolderPathNoLock(), "settings.json");
+    private string GetSettingsFilePathNoLock() => Path.Combine(GetDataFolderPathNoLock(), SettingsFileName);
+
+    private static string BackupPathFor(string settingsFile) => settingsFile + ".bak";
 
     private Exception? PersistPendingNoLock(out string? message)
     {
@@ -245,7 +310,7 @@ public sealed class SettingsStore : IDisposable
         PendingSave pending = _pendingSave;
         try
         {
-            AtomicWrite(pending.FilePath, SettingsCodec.Serialize(pending.Settings));
+            WriteSettingsFileNoLock(pending.FilePath, pending.Settings);
             _pendingSave = null;
             _lastSaveFailure = null;
             return null;
@@ -257,6 +322,19 @@ public sealed class SettingsStore : IDisposable
             message = failure.Message;
             return failure;
         }
+    }
+
+    private void WriteSettingsFileNoLock(string path, AppSettings settings)
+    {
+        if (_rescueBeforeSave)
+        {
+            // Fails the save, and so keeps the original, if the copy cannot be made.
+            if (File.Exists(path)) File.Copy(path, Path.Combine(Path.GetDirectoryName(path)!, RescuedFileName), overwrite: true);
+            AtomicWrite(path, SettingsCodec.Serialize(settings)); // do not turn the bad file into the backup
+            _rescueBeforeSave = false;
+            return;
+        }
+        AtomicWrite(path, SettingsCodec.Serialize(settings), BackupPathFor(path));
     }
 
     private void OnSaveTimer(object? _)
@@ -277,7 +355,11 @@ public sealed class SettingsStore : IDisposable
 
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
-    private static void AtomicWrite(string path, string contents)
+    /// <summary>
+    /// Writes a complete temporary file and swaps it in. With <paramref name="backupPath"/>, the old file is
+    /// renamed to become the backup, so keeping one costs no extra disk writes.
+    /// </summary>
+    private static void AtomicWrite(string path, string contents, string? backupPath = null)
     {
         string? directory = Path.GetDirectoryName(path);
         if (string.IsNullOrWhiteSpace(directory)) throw new IOException("The settings file has no parent directory.");
@@ -285,12 +367,17 @@ public sealed class SettingsStore : IDisposable
         string temporary = Path.Combine(directory, "." + Path.GetFileName(path) + "." + Guid.NewGuid().ToString("N") + ".tmp");
         try
         {
-            File.WriteAllText(temporary, contents, Utf8NoBom);
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(Utf8NoBom.GetBytes(contents));
+                stream.Flush(flushToDisk: true); // a power cut must not leave an empty file behind
+            }
             const int maxRetries = 3;
             for (int attempt = 0; attempt < maxRetries; attempt++)
             {
                 try
                 {
+                    if (backupPath != null && File.Exists(path) && TryReplaceKeepingBackup(temporary, path, backupPath)) break;
                     File.Move(temporary, path, overwrite: true);
                     break;
                 }
@@ -303,6 +390,22 @@ public sealed class SettingsStore : IDisposable
         finally
         {
             if (File.Exists(temporary)) File.Delete(temporary);
+        }
+    }
+
+    private static bool TryReplaceKeepingBackup(string temporary, string path, string backupPath)
+    {
+        try
+        {
+            File.Replace(temporary, path, backupPath, ignoreMetadataErrors: true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            // Some drives cannot swap files. The settings matter more than the backup. Fall back only
+            // while the new contents still exist.
+            if (!File.Exists(temporary)) throw;
+            return false;
         }
     }
 
@@ -349,6 +452,8 @@ public sealed class SettingsStore : IDisposable
     {
         if (_disposed) throw new ObjectDisposedException(nameof(SettingsStore));
     }
+
+    private enum FileState { Valid, Missing, Damaged, Locked }
 
     private sealed record PendingSave(string FilePath, AppSettings Settings);
     private sealed record FileSnapshot(bool Exists, string? Contents)

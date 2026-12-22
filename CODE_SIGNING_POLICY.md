@@ -23,8 +23,9 @@ Production release signing requests require manual review and approval by an App
 
 ## Privacy Policy
 
-This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
+Apart from the update check described below, this program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
 
 - **Audio Privacy:** MicMute only toggles the Windows WASAPI capture endpoint mute state. It never records, captures, inspects, or transmits microphone audio.
 - **Zero Telemetry:** MicMute collects no analytics, crash telemetry, or usage data.
-- **Manual Update Check:** Network requests are only performed when the user explicitly clicks **Check for Updates...**, querying the public GitHub Releases API (`https://api.github.com/repos/youssefhazem3-dot/MicMute/releases/latest`) and downloading the user-confirmed release package verified against `SHA256SUMS.txt`.
+- **Update Check:** Shortly after launch, every 6 hours, and when the user clicks **Check for Updates...**, MicMute asks the public GitHub Releases API (`https://api.github.com/repos/youssefhazem3-dot/MicMute/releases/latest`) for the newest version number. The request contains no user data beyond what any web request carries (IP address and the MicMute version).
+- **Installing Updates:** Nothing is downloaded or installed until the user confirms it. The package must match its entry in the release's `SHA256SUMS.txt`; otherwise it is deleted.

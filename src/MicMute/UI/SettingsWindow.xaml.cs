@@ -24,31 +24,22 @@ public partial class SettingsWindow : Window
     [DllImport("user32.dll")]
     private static extern bool ReleaseCapture();
 
-    private static readonly System.Text.RegularExpressions.Regex XClassRegex =
-        new(@"\s+x:Class=""[^""]+""", System.Text.RegularExpressions.RegexOptions.Compiled);
-
     private readonly MainWindow _ownerWindow;
     private bool _contentLoaded;
     private bool _allowForceClose;
-    private bool _isClosingAnimationRunning;
     private double _preferredWidth = 412.0;
     private double _currentUiScale = 1.0;
     private int _openedSideDirection = 1; // +1 = opened to right of owner, -1 = opened to left
     private int _selectedOsdPosIndex;
-    private int _themeTransitionVersion;
-    private int _openAnimVersion;
     private Action? _pendingModalConfirmAction;
-    private int _modalSequenceId;
 
-    internal const double OpenTransitionScale = 0.96;
-    internal const double OpenTransitionDeltaX = 6.0;
-    internal const double ExitTransitionDeltaX = 5.0;
+    /// <summary>The content slides this far into place. It stays inside the 14px margin, so nothing is cut off.</summary>
+    internal const double ContentOffset = 8.0;
+    private WindowFade? _fade;
 
     internal Grid? settingsScaleHost;
     internal ScaleTransform? settingsLayoutScaleTransform;
     internal Border? settingsRootBorder;
-    internal ScaleTransform? settingsOpenScale;
-    internal TranslateTransform? settingsOpenTranslate;
     internal System.Windows.Shapes.Rectangle? settingsThemeOverlay;
     internal ScrollViewer settingsScrollViewer = null!;
     internal Border? borderSettingsTitleBar;
@@ -83,7 +74,7 @@ public partial class SettingsWindow : Window
 
     internal Border? borderSettingsModalOverlay;
     internal Border? borderSettingsModalCard;
-    internal ScaleTransform? settingsModalCardScale;
+    internal TranslateTransform? settingsModalCardMove;
     internal TextBlock? tbSettingsModalTitle;
     internal TextBlock? tbSettingsModalMessage;
     internal System.Windows.Controls.Button? btnSettingsModalCancel;
@@ -115,8 +106,7 @@ public partial class SettingsWindow : Window
         if (_contentLoaded) return;
         _contentLoaded = true;
 
-        string localFile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "SettingsWindow.xaml");
-        Window root = LoadWindowRoot(localFile);
+        Window root = LoadWindowRoot();
 
         Title = root.Title;
         Width = root.Width;
@@ -135,15 +125,12 @@ public partial class SettingsWindow : Window
         TextOptions.SetTextFormattingMode(this, TextOptions.GetTextFormattingMode(root));
         TextOptions.SetTextRenderingMode(this, TextOptions.GetTextRenderingMode(root));
         TextOptions.SetTextHintingMode(this, TextOptions.GetTextHintingMode(root));
-        RenderOptions.SetClearTypeHint(this, RenderOptions.GetClearTypeHint(root));
         RenderOptions.SetEdgeMode(this, RenderOptions.GetEdgeMode(root));
         RenderOptions.SetBitmapScalingMode(this, RenderOptions.GetBitmapScalingMode(root));
 
         settingsScaleHost = root.FindName("settingsScaleHost") as Grid;
         settingsLayoutScaleTransform = root.FindName("settingsLayoutScaleTransform") as ScaleTransform;
         settingsRootBorder = root.FindName("settingsRootBorder") as Border;
-        settingsOpenScale = root.FindName("settingsOpenScale") as ScaleTransform;
-        settingsOpenTranslate = root.FindName("settingsOpenTranslate") as TranslateTransform;
         settingsThemeOverlay = root.FindName("settingsThemeOverlay") as System.Windows.Shapes.Rectangle;
         settingsScrollViewer = (ScrollViewer)root.FindName("settingsScrollViewer");
         borderSettingsTitleBar = root.FindName("borderSettingsTitleBar") as Border;
@@ -182,7 +169,7 @@ public partial class SettingsWindow : Window
 
         borderSettingsModalOverlay = root.FindName("borderSettingsModalOverlay") as Border;
         borderSettingsModalCard = root.FindName("borderSettingsModalCard") as Border;
-        settingsModalCardScale = root.FindName("settingsModalCardScale") as ScaleTransform;
+        settingsModalCardMove = root.FindName("settingsModalCardMove") as TranslateTransform;
         tbSettingsModalTitle = root.FindName("tbSettingsModalTitle") as TextBlock;
         tbSettingsModalMessage = root.FindName("tbSettingsModalMessage") as TextBlock;
         btnSettingsModalCancel = root.FindName("btnSettingsModalCancel") as System.Windows.Controls.Button;
@@ -238,6 +225,7 @@ public partial class SettingsWindow : Window
         root.Content = null;
         root.Resources = new ResourceDictionary();
         Content = content;
+        if (settingsRootBorder != null) _fade = new WindowFade(this, settingsRootBorder, settingsScrollViewer);
         try { root.Close(); } catch { }
     }
 
@@ -255,27 +243,13 @@ public partial class SettingsWindow : Window
         }
     }
 
-    internal static Window LoadWindowRoot(string localFile)
+    // Only the copy built into the exe is ever loaded, never a file next to it.
+    private static Window LoadWindowRoot()
     {
-        if (File.Exists(localFile))
-        {
-            try { return ParseWindowRoot(File.ReadAllText(localFile)); }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Trace.WriteLine("Ignoring invalid loose SettingsWindow.xaml: " + ex);
-            }
-        }
-
         using Stream stream = typeof(SettingsWindow).Assembly.GetManifestResourceStream("MicMute.SettingsWindow.xaml")
             ?? throw new FileNotFoundException("Embedded SettingsWindow.xaml was not found.");
         using StreamReader reader = new(stream);
-        return ParseWindowRoot(reader.ReadToEnd());
-    }
-
-    private static Window ParseWindowRoot(string xaml)
-    {
-        xaml = XClassRegex.Replace(xaml, "");
-        Window root = (Window)XamlReader.Parse(xaml);
+        Window root = (Window)XamlReader.Parse(System.Text.RegularExpressions.Regex.Replace(reader.ReadToEnd(), @"\s+x:Class=""[^""]+""", ""));
         bool valid = root.FindName("cbEnableOsd") is System.Windows.Controls.CheckBox
             && root.FindName("sliderOsdDuration") is Slider
             && root.FindName("txtOsdDuration") is System.Windows.Controls.TextBox
@@ -331,9 +305,8 @@ public partial class SettingsWindow : Window
             rtb.Freeze();
             var imgBrush = new ImageBrush(rtb);
             imgBrush.Freeze();
-            settingsThemeOverlay.BeginAnimation(UIElement.OpacityProperty, null);
+            UiMotion.Stop(settingsThemeOverlay, UIElement.OpacityProperty, 1.0);
             settingsThemeOverlay.Fill = imgBrush;
-            settingsThemeOverlay.Opacity = 1.0;
             settingsThemeOverlay.Visibility = Visibility.Visible;
         }
         catch { }
@@ -354,29 +327,15 @@ public partial class SettingsWindow : Window
         {
             return;
         }
-        int version = ++_themeTransitionVersion;
-        DoubleAnimation fadeOut = new DoubleAnimation(1.0, 0.0, UiMotion.Standard)
-        {
-            EasingFunction = UiMotion.Decelerate
-        };
-        fadeOut.Completed += (_, _) =>
-        {
-            if (version != _themeTransitionVersion) return;
-            ClearThemeOverlay();
-        };
-        settingsThemeOverlay.BeginAnimation(UIElement.OpacityProperty, fadeOut);
+        UiMotion.To(settingsThemeOverlay, UIElement.OpacityProperty, 0.0, UiMotion.Slow, from: 1.0, finished: ClearThemeOverlay);
     }
 
     private void ClearThemeOverlay()
     {
-        _themeTransitionVersion++;
-        if (settingsThemeOverlay != null)
-        {
-            settingsThemeOverlay.BeginAnimation(UIElement.OpacityProperty, null);
-            settingsThemeOverlay.Opacity = 0.0;
-            settingsThemeOverlay.Visibility = Visibility.Collapsed;
-            settingsThemeOverlay.Fill = null;
-        }
+        if (settingsThemeOverlay == null) return;
+        UiMotion.Stop(settingsThemeOverlay, UIElement.OpacityProperty, 0.0);
+        settingsThemeOverlay.Visibility = Visibility.Collapsed;
+        settingsThemeOverlay.Fill = null;
     }
 
     internal void UpdateOsdPositionPill(int index, bool animate)
@@ -393,19 +352,7 @@ public partial class SettingsWindow : Window
         borderOsdPosPill.Width = segmentW;
         double targetX = _selectedOsdPosIndex * (segmentW + gap);
 
-        if (animate && IsLoaded && IsVisible)
-        {
-            DoubleAnimation glide = new DoubleAnimation(targetX, UiMotion.Standard)
-            {
-                EasingFunction = UiMotion.Decelerate
-            };
-            osdPosPillTranslate.BeginAnimation(TranslateTransform.XProperty, glide);
-        }
-        else
-        {
-            osdPosPillTranslate.BeginAnimation(TranslateTransform.XProperty, null);
-            osdPosPillTranslate.X = targetX;
-        }
+        UiMotion.To(osdPosPillTranslate, TranslateTransform.XProperty, targetX, UiMotion.Normal, animate && IsLoaded && IsVisible);
     }
 
     private double MeasureUnscaledContentHeight()
@@ -486,7 +433,6 @@ public partial class SettingsWindow : Window
 
     internal void ShowSettings(DipRect workArea, DipRect anchorBounds)
     {
-        _isClosingAnimationRunning = false;
         SyncThemeResources(_ownerWindow.Resources);
 
         if (Owner == null && _ownerWindow.IsVisible)
@@ -497,26 +443,20 @@ public partial class SettingsWindow : Window
         ApplyAdaptiveBounds(workArea, anchorBounds);
 
         bool wasOpen = IsSettingsOpen;
+        bool appearing = !IsVisible;
         IsSettingsOpen = true;
-
-        if (!IsVisible)
+        if (appearing)
         {
-            if (settingsRootBorder != null)
-            {
-                settingsRootBorder.BeginAnimation(UIElement.OpacityProperty, null);
-                settingsRootBorder.Opacity = 0.0;
-            }
-            Show();
+            _fade?.Prepare();
+            WindowFade.Present(this);
         }
-
         Activate();
         UpdateOsdPositionPill(_selectedOsdPosIndex, animate: false);
-        PlayOpenAnimation();
+        if (wasOpen) return;
 
-        if (!wasOpen)
-        {
-            OpenStateChanged?.Invoke(true);
-        }
+        // While the window is still fading out this only turns the fade around.
+        _fade?.Show(appearing, new Vector(-ContentOffset * _openedSideDirection, 0));
+        OpenStateChanged?.Invoke(true);
     }
 
     internal void HideSettings(bool immediate = false)
@@ -525,163 +465,29 @@ public partial class SettingsWindow : Window
 
         bool wasOpen = IsSettingsOpen;
         IsSettingsOpen = false;
-
-        if (!IsVisible)
-        {
-            if (wasOpen) OpenStateChanged?.Invoke(false);
-            return;
-        }
-
-        if (immediate || !IsLoaded || settingsRootBorder == null)
-        {
-            _openAnimVersion++;
-            _isClosingAnimationRunning = false;
-            ClearThemeOverlay();
-            ResetOpenTransforms();
-            Hide();
-            if (wasOpen) OpenStateChanged?.Invoke(false);
-            return;
-        }
-
-        if (_isClosingAnimationRunning)
-        {
-            if (wasOpen) OpenStateChanged?.Invoke(false);
-            return;
-        }
-
-        int version = ++_openAnimVersion;
-        _isClosingAnimationRunning = true;
         if (wasOpen) OpenStateChanged?.Invoke(false);
+        if (!IsVisible) return;
 
-        UiMotion.EnableTransientCache(settingsRootBorder, this);
-        Duration dur = UiMotion.Exit;
-        IEasingFunction ease = UiMotion.Accelerate;
-        DoubleAnimation fadeOut = new DoubleAnimation(settingsRootBorder.Opacity, 0.0, dur) { EasingFunction = ease };
-        fadeOut.Completed += (_, _) =>
-        {
-            if (version == _openAnimVersion && _isClosingAnimationRunning && !IsSettingsOpen)
-            {
-                _isClosingAnimationRunning = false;
-                ClearThemeOverlay();
-                ResetOpenTransforms();
-                Hide();
-            }
-        };
-        settingsRootBorder.BeginAnimation(UIElement.OpacityProperty, fadeOut);
-        if (settingsOpenScale != null)
-        {
-            settingsOpenScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(settingsOpenScale.ScaleX, OpenTransitionScale, dur) { EasingFunction = ease });
-            settingsOpenScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(settingsOpenScale.ScaleY, OpenTransitionScale, dur) { EasingFunction = ease });
-        }
-        if (settingsOpenTranslate != null)
-        {
-            // 5px exit offset stays strictly within the 8.24px 0.96x scale inset so rounded corners never clip
-            double exitX = -ExitTransitionDeltaX * _openedSideDirection;
-            settingsOpenTranslate.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(settingsOpenTranslate.X, exitX, dur) { EasingFunction = ease });
-        }
+        if (immediate || _fade == null) FinishHiding();
+        else if (wasOpen) _fade.Hide(FinishHiding);
+    }
+
+    private void FinishHiding()
+    {
+        ClearThemeOverlay();
+        Hide();
+        _fade?.Reset();
     }
 
     internal void ForceClose()
     {
-        _openAnimVersion++;
         _allowForceClose = true;
-        _isClosingAnimationRunning = false;
         IsSettingsOpen = false;
         CloseConfirmationModal(immediate: true);
         ClearThemeOverlay();
-        ResetOpenTransforms();
-        osdPosPillTranslate?.BeginAnimation(TranslateTransform.XProperty, null);
+        _fade?.Reset();
         OpenStateChanged = null;
         try { Close(); } catch { }
-    }
-
-    private void PlayOpenAnimation()
-    {
-        if (settingsRootBorder == null) return;
-
-        int version = ++_openAnimVersion;
-        settingsRootBorder.BeginAnimation(UIElement.OpacityProperty, null);
-        if (!IsLoaded)
-        {
-            ResetOpenTransforms();
-            return;
-        }
-
-        // 6px start offset stays strictly inside the 8.24px horizontal inset at 0.96x scale (zero HWND border clipping)
-        double startX = -OpenTransitionDeltaX * _openedSideDirection;
-
-        UiMotion.EnableTransientCache(settingsRootBorder, this);
-        settingsRootBorder.Opacity = 0.0;
-        if (settingsOpenScale != null)
-        {
-            settingsOpenScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-            settingsOpenScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-            settingsOpenScale.ScaleX = OpenTransitionScale;
-            settingsOpenScale.ScaleY = OpenTransitionScale;
-        }
-        if (settingsOpenTranslate != null)
-        {
-            settingsOpenTranslate.BeginAnimation(TranslateTransform.XProperty, null);
-            settingsOpenTranslate.BeginAnimation(TranslateTransform.YProperty, null);
-            settingsOpenTranslate.X = startX;
-            settingsOpenTranslate.Y = 0.0;
-        }
-
-        // Start animation clocks right after the initial invisible render/cache-upload pass completes so Frame 0 never skips
-        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
-        {
-            if (_allowForceClose || version != _openAnimVersion || !IsSettingsOpen || _isClosingAnimationRunning || !IsVisible || settingsRootBorder == null)
-            {
-                return;
-            }
-
-            Duration dur = UiMotion.Standard;
-            IEasingFunction ease = UiMotion.Decelerate;
-
-            DoubleAnimation fadeIn = new DoubleAnimation(0.0, 1.0, dur) { EasingFunction = ease };
-            fadeIn.Completed += (_, _) =>
-            {
-                if (version == _openAnimVersion && IsSettingsOpen && !_isClosingAnimationRunning)
-                {
-                    ResetOpenTransforms();
-                }
-            };
-            settingsRootBorder.BeginAnimation(UIElement.OpacityProperty, fadeIn);
-
-            if (settingsOpenScale != null)
-            {
-                settingsOpenScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(OpenTransitionScale, 1.0, dur) { EasingFunction = ease });
-                settingsOpenScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(OpenTransitionScale, 1.0, dur) { EasingFunction = ease });
-            }
-            if (settingsOpenTranslate != null)
-            {
-                settingsOpenTranslate.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(startX, 0.0, dur) { EasingFunction = ease });
-            }
-        }));
-    }
-
-    private void ResetOpenTransforms()
-    {
-        UiMotion.ClearTransientCache(settingsRootBorder);
-        if (settingsRootBorder != null)
-        {
-            settingsRootBorder.BeginAnimation(UIElement.OpacityProperty, null);
-            settingsRootBorder.Opacity = 1.0;
-        }
-        if (settingsOpenScale != null)
-        {
-            settingsOpenScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-            settingsOpenScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-            settingsOpenScale.ScaleX = 1.0;
-            settingsOpenScale.ScaleY = 1.0;
-        }
-        if (settingsOpenTranslate != null)
-        {
-            settingsOpenTranslate.BeginAnimation(TranslateTransform.XProperty, null);
-            settingsOpenTranslate.BeginAnimation(TranslateTransform.YProperty, null);
-            settingsOpenTranslate.X = 0.0;
-            settingsOpenTranslate.Y = 0.0;
-        }
     }
 
     internal void ShowConfirmationModal(string title, string message, string confirmLabel, Action onConfirm, bool isDanger = false)
@@ -692,7 +498,6 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        int seq = ++_modalSequenceId;
         _pendingModalConfirmAction = onConfirm;
         tbSettingsModalTitle.Text = title;
         tbSettingsModalMessage.Text = message;
@@ -706,55 +511,11 @@ public partial class SettingsWindow : Window
         Grid.SetColumn(btnSettingsModalConfirm, 2);
         Grid.SetColumnSpan(btnSettingsModalConfirm, 1);
 
-        borderSettingsModalOverlay.BeginAnimation(UIElement.OpacityProperty, null);
-        borderSettingsModalOverlay.Visibility = Visibility.Visible;
         if (settingsScrollViewer != null)
         {
             settingsScrollViewer.IsEnabled = false;
         }
-
-        if (IsLoaded && IsVisible)
-        {
-            borderSettingsModalOverlay.Opacity = 0.0;
-            DoubleAnimation fadeIn = new DoubleAnimation(0.0, 1.0, UiMotion.Fast) { EasingFunction = UiMotion.Decelerate };
-            fadeIn.Completed += (_, _) =>
-            {
-                if (seq == _modalSequenceId)
-                {
-                    borderSettingsModalOverlay.BeginAnimation(UIElement.OpacityProperty, null);
-                    borderSettingsModalOverlay.Opacity = 1.0;
-                    if (settingsModalCardScale != null)
-                    {
-                        settingsModalCardScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-                        settingsModalCardScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                        settingsModalCardScale.ScaleX = 1.0;
-                        settingsModalCardScale.ScaleY = 1.0;
-                    }
-                }
-            };
-            borderSettingsModalOverlay.BeginAnimation(UIElement.OpacityProperty, fadeIn);
-            if (settingsModalCardScale != null)
-            {
-                settingsModalCardScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-                settingsModalCardScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                settingsModalCardScale.ScaleX = 0.95;
-                settingsModalCardScale.ScaleY = 0.95;
-                settingsModalCardScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.95, 1.0, UiMotion.Fast) { EasingFunction = UiMotion.Decelerate });
-                settingsModalCardScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.95, 1.0, UiMotion.Fast) { EasingFunction = UiMotion.Decelerate });
-            }
-        }
-        else
-        {
-            borderSettingsModalOverlay.Opacity = 1.0;
-            if (settingsModalCardScale != null)
-            {
-                settingsModalCardScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-                settingsModalCardScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                settingsModalCardScale.ScaleX = 1.0;
-                settingsModalCardScale.ScaleY = 1.0;
-            }
-        }
-
+        UiModal.Show(borderSettingsModalOverlay, settingsModalCardMove, animate: IsLoaded && IsVisible);
         btnSettingsModalCancel?.Focus();
     }
 
@@ -765,50 +526,7 @@ public partial class SettingsWindow : Window
         {
             settingsScrollViewer.IsEnabled = true;
         }
-        if (borderSettingsModalOverlay == null || borderSettingsModalOverlay.Visibility != Visibility.Visible) return;
-
-        int seq = ++_modalSequenceId;
-        if (immediate || !IsLoaded || !IsVisible)
-        {
-            borderSettingsModalOverlay.BeginAnimation(UIElement.OpacityProperty, null);
-            borderSettingsModalOverlay.Opacity = 0.0;
-            borderSettingsModalOverlay.Visibility = Visibility.Collapsed;
-            if (settingsModalCardScale != null)
-            {
-                settingsModalCardScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-                settingsModalCardScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                settingsModalCardScale.ScaleX = 1.0;
-                settingsModalCardScale.ScaleY = 1.0;
-            }
-            return;
-        }
-
-        DoubleAnimation fadeOut = new DoubleAnimation(borderSettingsModalOverlay.Opacity, 0.0, UiMotion.Exit)
-        {
-            EasingFunction = UiMotion.Accelerate
-        };
-        fadeOut.Completed += (_, _) =>
-        {
-            if (seq == _modalSequenceId)
-            {
-                borderSettingsModalOverlay.BeginAnimation(UIElement.OpacityProperty, null);
-                borderSettingsModalOverlay.Opacity = 0.0;
-                borderSettingsModalOverlay.Visibility = Visibility.Collapsed;
-                if (settingsModalCardScale != null)
-                {
-                    settingsModalCardScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-                    settingsModalCardScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                    settingsModalCardScale.ScaleX = 1.0;
-                    settingsModalCardScale.ScaleY = 1.0;
-                }
-            }
-        };
-        if (settingsModalCardScale != null)
-        {
-            settingsModalCardScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(settingsModalCardScale.ScaleX, 0.96, UiMotion.Exit) { EasingFunction = UiMotion.Accelerate });
-            settingsModalCardScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(settingsModalCardScale.ScaleY, 0.96, UiMotion.Exit) { EasingFunction = UiMotion.Accelerate });
-        }
-        borderSettingsModalOverlay.BeginAnimation(UIElement.OpacityProperty, fadeOut);
+        UiModal.Hide(borderSettingsModalOverlay, animate: !immediate && IsLoaded && IsVisible);
     }
 
     private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -885,12 +603,10 @@ public partial class SettingsWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
-        _isClosingAnimationRunning = false;
         IsSettingsOpen = false;
         CloseConfirmationModal(immediate: true);
         ClearThemeOverlay();
-        ResetOpenTransforms();
-        osdPosPillTranslate?.BeginAnimation(TranslateTransform.XProperty, null);
+        _fade?.Reset();
         OpenStateChanged = null;
         try { Owner = null; } catch { }
         Resources = new ResourceDictionary();

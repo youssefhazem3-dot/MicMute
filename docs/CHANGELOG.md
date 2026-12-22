@@ -2,6 +2,47 @@
 
 Every change increments the app version by `+0.0.1` (`AssemblyVersion` & `AssemblyFileVersion` in `src/MicMute/AssemblyInfo.cs`).
 
+## v1.0.14 — 2026-12-22
+- **New Typeface:** Everything, including the mute popup, menus and the tray menu, uses [Figtree](https://fonts.google.com/specimen/Figtree) in three real weights. It is part of `MicMute.exe` (+172 KB), so nothing is installed or downloaded. Letters it lacks, such as Japanese or Cyrillic ones, come from Windows' own fonts.
+- **Smooth Text:**
+  - Letters keep their true shapes instead of being bent to the pixel grid, and menus no longer have ClearType's colored edges.
+  - The smallest text grew from 9–10 to 11.2, and bold gave way to regular, medium and semibold.
+  - All text sizes come from `AppFont`: 11.2, 12.2, 13.7 and 15.1. At these sizes the tops of the letters end between two pixel rows, so straight edges stay clean.
+- **Switches:** Flat track and knob in the colors of sliders and selected buttons, at the same 52x30 size. Glow, rim, shading and highlight are gone, and the colors fade while the knob slides.
+- **Fixes:**
+  - The key next to `Press ... to toggle` kept the width of `Insert` after starting with another shortcut, and the status text could lose its last letter. Windows now finish their layout before they appear.
+  - A long shortcut was drawn over the label in the tray menu.
+
+## v1.0.13 — 2026-12-22
+- **Smoother Animations for Less CPU:**
+  - Animations run at an even fraction of the screen's refresh rate, up to 120 fps (90 fps on a 180 Hz screen).
+  - Windows fade while their content settles into place, instead of being resized on every frame. Closing to the tray fades too.
+  - The popup draws its glow once per state instead of once per frame.
+- **Mute Button & Popup:** Unmuting is animated like muting: the slash is drawn or retracted and the color fades. A popup that is still visible changes smoothly to the new state.
+- **No More Jumps:** Every animation continues from where it is, so reopening Settings or the menu while it closes no longer flickers.
+- **Windows Setting:** With `Settings > Accessibility > Visual effects > Animation effects` off, all changes are immediate. No restart is needed.
+- **One Motion System:** All animations go through `UiMotion` with three timings (120, 180 and 260 ms). Control templates name a state (`m:Motion.PressScale="0.965"`) instead of carrying their own storyboards, which removed about 370 lines of XAML.
+
+## v1.0.12 — 2026-12-22
+- **Mute Safety:**
+  - `Always Muted` / `Always Live` now also reach a microphone that appears after MicMute has started.
+  - A muted user stays muted when the microphone changes. A new microphone that is already muted is never unmuted, and the change is shown.
+  - Hold mode returns to the state from before the press instead of toggling, so another app changing mute meanwhile can no longer leave the microphone open. Quitting or recording a new shortcut during a press also restores it.
+- **Updates:**
+  - Updates are announced and installed only after confirmation, and keep the current mute state across the restart.
+  - A package is refused unless its SHA-256 can be read and matches. Declined, failed and abandoned downloads are deleted from Temp.
+  - After replacing a file in a protected folder, MicMute restarts with normal rights. A failed replacement always restores the previous program.
+- **Settings:**
+  - Locked files are waited for, damaged ones are restored from `settings.json.bak`, and a file that cannot be read is kept as `settings.unreadable.json` instead of being replaced by defaults.
+  - A `settings.json` that belongs to another program is never changed or deleted.
+- **Startup:** The administrator startup task no longer stops after 72 hours, runs on battery and uses normal priority. Several Windows users can run MicMute at the same time.
+- **Hotkeys:** The shortcut check sleeps between key presses (about 43 wake-ups per second before, none now). The Windows key and keys typed through an input method are recorded correctly, and a key swallowed by another program activates only once. Mouse shortcuts no longer install a keyboard hook.
+- **Microphone List:** Added `Windows default`, which follows the Windows setting. The list is refreshed after a reset.
+- **Chime:** Plays at the Windows volume by default instead of being reduced by it twice.
+- **Memory:** Windows are drawn without loading the graphics driver, startup garbage is returned to Windows, and COM calls no longer load the C# runtime binder.
+- **Reliability & Accessibility:** Errors are written to a capped `error.log`, and a single failed UI action no longer closes the app. Added keyboard focus outlines and screen-reader names. XAML files next to the exe are no longer loaded.
+- **Tests:** The suite uses fake microphones and never changes the real one.
+
 ## v1.0.11 — 2026-11-27
 - **Behavioral Antivirus False-Positive Fix:**
   - Removed the idle 10-second `WH_KEYBOARD_LL` unhook/rehook loop in `HotkeyManager.PollLoop` so the app no longer repeatedly reinstalls global low-level keyboard hooks while idle. Dropped hooks still self-heal on demand when `WM_INPUT` raw keyboard traffic or physical polling detects a missed event, or if `_hookId` is missing.

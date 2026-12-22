@@ -19,6 +19,10 @@
     <RootNamespace>MicMute</RootNamespace>
     <AssemblyName>MicMute</AssemblyName>
     <Deterministic>true</Deterministic>
+    <!-- A mostly idle tray app needs neither a background GC thread nor profiling counters in its code -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
 
     <PublishSingleFile Condition="'$(PublishSingleFile)' == ''">false</PublishSingleFile>
     <SelfContained Condition="'$(SelfContained)' == ''">false</SelfContained>
@@ -37,10 +41,12 @@
     <EmbeddedResource Include="Assets\app.ico" LogicalName="MicMute.app.ico" />
     <EmbeddedResource Include="Assets\sounds\mute.wav" LogicalName="MicMute.sounds.mute.wav" />
     <EmbeddedResource Include="Assets\sounds\unmute.wav" LogicalName="MicMute.sounds.unmute.wav" />
+    <!-- WPF finds fonts only among its own resources -->
+    <Resource Include="Assets\fonts\*.ttf" />
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="NAudio" Version="2.2.1" />
+    <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
   </ItemGroup>
 
 </Project>

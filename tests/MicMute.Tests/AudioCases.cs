@@ -12,9 +12,24 @@ internal static class AudioCases
         test(nameof(AudioWorkRunsSeriallyOnStaWithoutBlockingCaller), AudioWorkRunsSeriallyOnStaWithoutBlockingCaller);
         test(nameof(AudioWorkerDisposalDoesNotWaitForStalledDriverWork), AudioWorkerDisposalDoesNotWaitForStalledDriverWork);
         test(nameof(OldNotificationCannotReplaceNewerMuteState), OldNotificationCannotReplaceNewerMuteState);
-        test(nameof(ToggleMuteHandlesUninitializedOrStaleDeviceWithoutCrashing), ToggleMuteHandlesUninitializedOrStaleDeviceWithoutCrashing);
-        test(nameof(SetTargetDeviceAsyncResolvesActiveMicrophoneAndAllowsToggleMute), SetTargetDeviceAsyncResolvesActiveMicrophoneAndAllowsToggleMute);
-        test(nameof(GetDefaultOutputVolumePercentIsReadOnlyWithinBoundsAndFallsBackWhenDisposed), GetDefaultOutputVolumePercentIsReadOnlyWithinBoundsAndFallsBackWhenDisposed);
+        test(nameof(WindowsMicrophonesCanBeListedWithoutChangingThem), WindowsMicrophonesCanBeListedWithoutChangingThem);
+    }
+
+    /// <summary>The only test that uses real hardware. It reads names and states and changes nothing.</summary>
+    private static void WindowsMicrophonesCanBeListedWithoutChangingThem()
+    {
+        using var controller = new AudioController();
+        List<AudioDevice> choices = controller.GetDeviceChoicesAsync().GetAwaiter().GetResult();
+        if (choices.Count == 0) return; // a PC or build server without a microphone
+        Check.Equal(string.Empty, choices[0].Id, "the first entry follows the Windows default");
+        Check.True(choices.Count > 1 && choices[1].Id.StartsWith("{0.0.1.", StringComparison.Ordinal), "real entries are capture endpoints");
+        controller.SetTargetDevice(string.Empty);
+        controller.Settle();
+        Check.True(controller.CurrentDeviceId.Length > 0 && controller.CurrentDeviceName != "No Device", "the default microphone must be found");
+        using var second = new AudioController();
+        second.SetTargetDevice(string.Empty);
+        second.Settle();
+        Check.Equal(controller.IsMuted, second.IsMuted, "reading must not change the mute state");
     }
 
     private static void AudioWorkRunsSeriallyOnStaWithoutBlockingCaller()
@@ -88,39 +103,4 @@ internal static class AudioCases
         }
     }
 
-    private static void ToggleMuteHandlesUninitializedOrStaleDeviceWithoutCrashing()
-    {
-        using var controller = new AudioController();
-        for (int i = 0; i < 5; i++)
-        {
-            controller.ToggleMute();
-        }
-    }
-
-    private static void SetTargetDeviceAsyncResolvesActiveMicrophoneAndAllowsToggleMute()
-    {
-        using var controller = new AudioController();
-        controller.SetTargetDeviceAsync(string.Empty).GetAwaiter().GetResult();
-        var devices = controller.GetCaptureDevicesAsync().GetAwaiter().GetResult();
-        if (devices.Count > 0)
-        {
-            Check.True(!string.IsNullOrEmpty(controller.CurrentDeviceName) && controller.CurrentDeviceName != "No Device",
-                "SetTargetDeviceAsync must resolve an active microphone");
-            controller.ToggleMute();
-        }
-    }
-
-    private static void GetDefaultOutputVolumePercentIsReadOnlyWithinBoundsAndFallsBackWhenDisposed()
-    {
-        var controller = new AudioController();
-        int first = controller.GetDefaultOutputVolumePercent(fallback: 73);
-        int second = controller.GetDefaultOutputVolumePercent(fallback: 73);
-        Check.True(first is >= 0 and <= 100, $"Output volume must be within [0, 100], got {first}");
-        Check.Equal(first, second, "Repeated read-only output volume reads must not mutate endpoint volume");
-
-        controller.Dispose();
-        Check.Equal(73, controller.GetDefaultOutputVolumePercent(fallback: 73), "Disposed controller must return safe fallback");
-        Check.Equal(100, controller.GetDefaultOutputVolumePercent(fallback: 150), "Fallback above 100 must clamp to 100");
-        Check.Equal(0, controller.GetDefaultOutputVolumePercent(fallback: -5), "Fallback below 0 must clamp to 0");
-    }
 }

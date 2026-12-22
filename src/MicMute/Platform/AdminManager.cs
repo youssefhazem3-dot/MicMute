@@ -99,7 +99,7 @@ public static class AdminManager
         return false;
     }
 
-    public static bool RestartAsAdmin(bool showWindow = true)
+    public static bool RestartAsAdmin(bool showWindow = true, bool keepMicState = false)
     {
         try
         {
@@ -110,7 +110,7 @@ public static class AdminManager
                 FileName = exePath,
                 UseShellExecute = true,
                 Verb = "runas",
-                Arguments = UiBehavior.BuildRestartArguments(Environment.ProcessId, showWindow: showWindow)
+                Arguments = UiBehavior.BuildRestartArguments(Environment.ProcessId, showWindow, keepMicState)
             };
 
             using Process? replacement = Process.Start(startInfo);

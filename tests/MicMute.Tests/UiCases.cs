@@ -19,8 +19,7 @@ static class UiCases
         test(nameof(OsdResourceLoadsUsingProductionConstructor), OsdResourceLoadsUsingProductionConstructor);
         test(nameof(OsdPaletteFollowsLightMode), OsdPaletteFollowsLightMode);
         test(nameof(MainPanelEmbeddedXamlParses), MainPanelEmbeddedXamlParses);
-        test(nameof(BrokenLooseXamlFallsBackToEmbeddedPanel), BrokenLooseXamlFallsBackToEmbeddedPanel);
-        test(nameof(IncompleteLooseXamlFallsBackToEmbeddedPanel), IncompleteLooseXamlFallsBackToEmbeddedPanel);
+        test("low: XAML files next to the exe are ignored", LooseXamlNextToTheExeIsIgnored);
         test(nameof(RestartWaitsUntilParentActuallyExits), RestartWaitsUntilParentActuallyExits);
         test(nameof(DispatcherCoalescesRefreshesAndCancelsDisposedWork), DispatcherCoalescesRefreshesAndCancelsDisposedWork);
         test(nameof(RefreshBurstDoesNotFloodDispatcher), RefreshBurstDoesNotFloodDispatcher);
@@ -60,8 +59,8 @@ static class UiCases
         test(nameof(OsdWindowMatchesCircularGlowReferenceDesign), OsdWindowMatchesCircularGlowReferenceDesign);
         test(nameof(ButtonsReliablyRegisterClicksWithPressModeAndTitleBarGuards), ButtonsReliablyRegisterClicksWithPressModeAndTitleBarGuards);
         test(nameof(TaskbarIconAndTypographyAndThemeBrighterPalette), TaskbarIconAndTypographyAndThemeBrighterPalette);
-        test(nameof(SmoothMinimizeRestoreAndDropdownClearType), SmoothMinimizeRestoreAndDropdownClearType);
-        test(nameof(HeroHotkeyCenterLockedAndThemeMoonAlignedAndBoldTypography), HeroHotkeyCenterLockedAndThemeMoonAlignedAndBoldTypography);
+        test(nameof(SmoothMinimizeRestoreAndDropdownText), SmoothMinimizeRestoreAndDropdownText);
+        test(nameof(HeroHotkeyCenterLockedAndThemeMoonAligned), HeroHotkeyCenterLockedAndThemeMoonAligned);
         test(nameof(OsdDurationSliderDimmingReflectsOsdToggle), OsdDurationSliderDimmingReflectsOsdToggle);
         test(nameof(TrayOpenAnimationAndSmoothTransitions), TrayOpenAnimationAndSmoothTransitions);
         test(nameof(DaVinciStyleAppMenuAndFuturePlaceholderOptions), DaVinciStyleAppMenuAndFuturePlaceholderOptions);
@@ -77,7 +76,12 @@ static class UiCases
         test(nameof(ModernMotionCurvesGlidingPillAndZeroLinearKeyframes), ModernMotionCurvesGlidingPillAndZeroLinearKeyframes);
         test(nameof(MemoryLeakCleanupAndResourceLifecycle), MemoryLeakCleanupAndResourceLifecycle);
         test(nameof(JitterFreeAnimationsAndCenterOriginOsd), JitterFreeAnimationsAndCenterOriginOsd);
-        test(nameof(SoundVolumeInitializesFromWindowsOutputUntilManuallyCustomized), SoundVolumeInitializesFromWindowsOutputUntilManuallyCustomized);
+        test("fix 11: the chime plays at the Windows volume unless changed", ChimePlaysAtWindowsVolumeUnlessChanged);
+        test("fix 3: the Hold shortcut restores the microphone through the window", HoldShortcutIsWiredUp);
+        test("fix 12: following the Windows default can be chosen again and survives a reset", WindowsDefaultCanBeChosenAgain);
+        test("fix 4: a found update is announced and waits for the user", UpdateWaitsForTheUser);
+        test("fix 1: startup state is skipped only for restarts", StartupStateIsSkippedOnlyForRestarts);
+        test("low: every control has a screen-reader name and a keyboard focus outline", ControlsAreAccessible);
     }
 
     private static void ParsesDurationUsingCurrentCultureAndInvariantFallback()
@@ -97,7 +101,7 @@ static class UiCases
 
     private static void OsdSliderCoversEveryAcceptedDuration()
     {
-        using var audio = new AudioController();
+        using var audio = TestAudio.WithoutMicrophone();
         var window = new MainWindow(audio);
         try
         {
@@ -112,7 +116,7 @@ static class UiCases
 
     private static void NarrowWorkAreaResizesWindowAndAllowsHorizontalAccess()
     {
-        using var audio = new AudioController();
+        using var audio = TestAudio.WithoutMicrophone();
         var window = new MainWindow(audio);
         try
         {
@@ -128,31 +132,32 @@ static class UiCases
         finally { window.Close(); }
     }
 
-    private static void BrokenLooseXamlFallsBackToEmbeddedPanel()
+    private static void LooseXamlNextToTheExeIsIgnored()
     {
-        string localFile = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "micmute-invalid-xaml-" + Guid.NewGuid().ToString("N") + ".xaml");
-        System.IO.File.WriteAllText(localFile, "<Window><broken");
+        // XAML can start programs, so a file placed next to the exe must never be used.
+        string[] planted = { "MainWindow.xaml", "SettingsWindow.xaml" };
+        foreach (string name in planted)
+        {
+            using var stream = typeof(MainWindow).Assembly.GetManifestResourceStream("MicMute." + name)!;
+            using var reader = new System.IO.StreamReader(stream);
+            string xaml = System.Text.RegularExpressions.Regex.Replace(reader.ReadToEnd(), "Title=\"[^\"]+\"", "Title=\"PLANTED\"");
+            System.IO.File.WriteAllText(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, name), xaml);
+        }
         try
         {
-            var root = MainWindow.LoadWindowRoot(localFile);
-            try { Check.True(root.FindName("btnStateToggle") != null, "the embedded panel must load when the loose file is invalid"); }
-            finally { root.Close(); }
+            using var audio = TestAudio.WithoutMicrophone();
+            var window = new MainWindow(audio);
+            try
+            {
+                Check.Equal("Mic Mute", window.Title);
+                Check.Equal("MicMute Settings", window.SettingsPopupWindow.Title);
+            }
+            finally { window.Close(); }
         }
-        finally { System.IO.File.Delete(localFile); }
-    }
-
-    private static void IncompleteLooseXamlFallsBackToEmbeddedPanel()
-    {
-        string localFile = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "micmute-incomplete-xaml-" + Guid.NewGuid().ToString("N") + ".xaml");
-        System.IO.File.WriteAllText(localFile,
-            "<Window xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\"><Grid/></Window>");
-        try
+        finally
         {
-            var root = MainWindow.LoadWindowRoot(localFile);
-            try { Check.True(root.FindName("btnStateToggle") != null, "an incompatible loose panel must not replace the embedded panel"); }
-            finally { root.Close(); }
+            foreach (string name in planted) System.IO.File.Delete(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, name));
         }
-        finally { System.IO.File.Delete(localFile); }
     }
 
     private static void OsdPaletteFollowsLightMode()
@@ -195,7 +200,7 @@ static class UiCases
 
     private static void LosingFocusCancelsShortcutRecording()
     {
-        using var audio = new AudioController();
+        using var audio = TestAudio.WithoutMicrophone();
         var window = new RecordingWindow(audio);
         try
         {
@@ -209,7 +214,7 @@ static class UiCases
 
     private static void PressingEscapeCancelsShortcutRecording()
     {
-        using var audio = new AudioController();
+        using var audio = TestAudio.WithoutMicrophone();
         var window = new RecordingWindow(audio);
         try
         {
@@ -238,7 +243,7 @@ static class UiCases
 
     private static void MissingMicrophoneIsNotShownAsActive()
     {
-        using var audio = new AudioController(); // No endpoint has been selected.
+        using var audio = TestAudio.WithoutMicrophone(); // No endpoint has been selected.
         var window = new MainWindow(audio);
         try
         {
@@ -253,7 +258,7 @@ static class UiCases
 
     private static void TemporaryStatusCannotOverwriteNewerAudioWarning()
     {
-        using var audio = new AudioController();
+        using var audio = TestAudio.WithoutMicrophone();
         var window = new MainWindow(audio);
         var previousContext = System.Threading.SynchronizationContext.Current;
         System.Threading.SynchronizationContext.SetSynchronizationContext(
@@ -280,7 +285,7 @@ static class UiCases
 
     private static void StatusBoxFollowsSystemThemeAndMonochromeIcons()
     {
-        using var audio = new AudioController();
+        using var audio = TestAudio.WithoutMicrophone();
         var window = new MainWindow(audio);
         try
         {
@@ -397,8 +402,8 @@ static class UiCases
         Check.True(rawXaml.Contains(@"<Grid Width=""32"" Height=""32"""), "hero button microphone must use 32x32 dimensions");
 
         // Verify muted trigger in MicToggleButtonStyle sets icon to White to match app logo
-        Check.True(rawXaml.Contains(@"<Setter TargetName=""iconPath"" Property=""Fill"" Value=""#FFFFFF"" />"),
-            "Muted state must set hero icon to white matching the app logo");
+        Check.True(System.Text.RegularExpressions.Regex.IsMatch(rawXaml, "x:Name=\"mutedIcon\"\\s+Fill=\"#FFFFFF\""),
+            "Muted state must show a white hero icon matching the app logo");
 
         // Verify blood-red coagulated dark tones are eliminated in favor of standard balanced UI red
         Check.True(!rawXaml.Contains("#FF420D0D"), "Dark coagulated blood tone #FF420D0D must not exist in MainWindow.xaml");
@@ -466,7 +471,7 @@ static class UiCases
 
     private static void CentersPhysicalWindowRectInPhysicalScreenBounds()
     {
-        PixelRect centered = UiBehavior.CenterInPixels(new PixelRect(-1920, 0, 1920, 1080), new PixelSize(360, 120));
+        PixelRect centered = UiBehavior.CalculateOsdPositionInPixels(new PixelRect(-1920, 0, 1920, 1080), new PixelSize(360, 120), "Center");
         Check.Equal(-1140, centered.Left);
         Check.Equal(480, centered.Top);
         Check.Equal(360, centered.Width);
@@ -572,7 +577,7 @@ static class UiCases
 
     private static void MainWindowAppliesAdaptiveConstraintsAndScrollsOnSmallWorkArea()
     {
-        using var audio = new AudioController();
+        using var audio = TestAudio.WithoutMicrophone();
         var window = new MainWindow(audio);
         try
         {
@@ -643,14 +648,7 @@ static class UiCases
     {
         using var menu = new App.LiquidGlassContextMenu();
         menu.Renderer = new App.LiquidGlassMenuRenderer();
-        try
-        {
-            menu.Font = new System.Drawing.Font("Segoe UI Variable Text", 9f, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point);
-        }
-        catch
-        {
-            menu.Font = new System.Drawing.Font("Segoe UI", 9f, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point);
-        }
+        menu.Font = AppFont.CreateTrayFont(AppFont.Normal);
 
         var item1 = new System.Windows.Forms.ToolStripMenuItem("Toggle Mute") { AutoSize = false, Size = new System.Drawing.Size(184, 29), Margin = new System.Windows.Forms.Padding(0, 1, 0, 1), Padding = new System.Windows.Forms.Padding(0) };
         var item2 = new System.Windows.Forms.ToolStripMenuItem("Open App") { AutoSize = false, Size = new System.Drawing.Size(184, 29), Margin = new System.Windows.Forms.Padding(0, 1, 0, 1), Padding = new System.Windows.Forms.Padding(0) };
@@ -774,7 +772,7 @@ static class UiCases
 
         // Assert OsdWindow runtime brushes use standard UI red and not legacy muddy crimson
         const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
-        var lightMutedField = typeof(OsdWindow).GetField("BrushLightMuted", flags);
+        var lightMutedField = typeof(OsdWindow).GetField("BrushLightMutedText", flags);
         Check.True(lightMutedField != null, "BrushLightMuted field must exist on OsdWindow");
         var lightMuted = (System.Windows.Media.SolidColorBrush)lightMutedField!.GetValue(null)!;
         Check.Equal(System.Windows.Media.Color.FromRgb(0xDC, 0x26, 0x26), lightMuted.Color, "BrushLightMuted must be #DC2626");
@@ -878,7 +876,7 @@ static class UiCases
         Check.Equal(topSpaceSec, bottomSpaceSec, "Secondary monitor top and bottom margins must be identical");
 
         // 2. Real window instantiation and rendering test
-        using var audio = new AudioController();
+        using var audio = TestAudio.WithoutMicrophone();
         var window = new MainWindow(audio);
         try
         {
@@ -1020,7 +1018,7 @@ static class UiCases
 
     private static void ToggleSwitchHoverTriggersOnKnobOnly()
     {
-        using var audio = new AudioController();
+        using var audio = TestAudio.WithoutMicrophone();
         var window = new MainWindow(audio);
         try
         {
@@ -1067,7 +1065,7 @@ static class UiCases
 
     private static void SoundVolumeSliderDimmingReflectsSoundFeedbackToggle()
     {
-        using var audio = new AudioController();
+        using var audio = TestAudio.WithoutMicrophone();
         var window = new MainWindow(audio);
         try
         {
@@ -1096,7 +1094,7 @@ static class UiCases
 
     private static void InputBoxesSupportEscapeKeyToRevertAndLoseFocus()
     {
-        using var audio = new AudioController();
+        using var audio = TestAudio.WithoutMicrophone();
         var window = new MainWindow(audio);
         try
         {
@@ -1149,9 +1147,6 @@ static class UiCases
         var getFgMethod = typeof(OsdWindow).GetMethod("GetForegroundWindow", flags);
         Check.True(getFgMethod != null, "GetForegroundWindow P/Invoke must be defined on OsdWindow");
 
-        var bringWindowToTopMethod = typeof(OsdWindow).GetMethod("BringWindowToTop", flags);
-        Check.True(bringWindowToTopMethod != null, "BringWindowToTop P/Invoke must be defined on OsdWindow");
-
         var window = new OsdWindow();
         try
         {
@@ -1164,7 +1159,7 @@ static class UiCases
 
             var positionMethod = typeof(OsdWindow).GetMethod("PositionOnActiveScreen", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
             Check.True(positionMethod != null, "PositionOnActiveScreen must exist");
-            positionMethod!.Invoke(window, new object[] { handle });
+            positionMethod!.Invoke(window, new object?[] { handle, "Center", false });
 
             Check.True(!double.IsNaN(window.Left), "window.Left must be synchronized with DIP coordinates (not NaN)");
             Check.True(!double.IsNaN(window.Top), "window.Top must be synchronized with DIP coordinates (not NaN)");
@@ -1302,20 +1297,14 @@ static class UiCases
         // 1. PopupAnimation must be None so WPF's built-in choppy fade never fights our custom animation
         Check.True(rawXaml.Contains(@"PopupAnimation=""None"""), "ComboBox Popup must use PopupAnimation=None for conflict-free custom animation");
 
-        // 2. Rotating chevron arrow with RotateTransform and ExponentialEase on IsChecked
-        Check.True(rawXaml.Contains(@"x:Name=""arrowRot"""), "arrowRot RotateTransform must be defined");
-        Check.True(rawXaml.Contains(@"Storyboard.TargetName=""arrowRot"""), "Storyboard must target arrowRot");
-        Check.True(rawXaml.Contains(@"Storyboard.TargetProperty=""Angle"""), "Storyboard must animate Angle");
-        Check.True(rawXaml.Contains(@"<ExponentialEase Exponent=""4.5"" EasingMode=""EaseOut"" />"), "Chevron rotation must use ExponentialEase");
-
-        // 3. Named transforms on dropDownBorder for code-driven animation on every DropDownOpened
-        Check.True(rawXaml.Contains(@"x:Name=""dropDownScale"""), "dropDownScale ScaleTransform must be declared");
+        // 2. The chevron turns, and the list slides in from code on every DropDownOpened
+        Check.True(rawXaml.Contains(@"TargetName=""arrow"" Property=""m:Motion.Angle"" Value=""180"""), "the chevron must turn while the list is open");
         Check.True(rawXaml.Contains(@"x:Name=""dropDownTranslate"""), "dropDownTranslate TranslateTransform must be declared");
     }
 
     private static void HeroHotkeySynchronizesWithSettingsAndLiveChanges()
     {
-        using var audio = new AudioController();
+        using var audio = TestAudio.WithoutMicrophone();
         var window = new MainWindow(audio);
         try
         {
@@ -1348,7 +1337,7 @@ static class UiCases
         Check.True(!notifyIcon.Visible, "NotifyIcon should be invisible upon teardown");
 
         // Verify window close event unhooking allows normal closure
-        using var audio = new AudioController();
+        using var audio = TestAudio.WithoutMicrophone();
         var window = new MainWindow(audio);
         bool closingCalled = false;
         System.ComponentModel.CancelEventHandler handler = (s, e) =>
@@ -1379,10 +1368,10 @@ static class UiCases
         var window = new OsdWindow();
         try
         {
-            Check.True(window.borderPanel.Effect is System.Windows.Media.Effects.DropShadowEffect, "OsdWindow borderPanel must have DropShadowEffect for glowing ring");
+            Check.True(window.panelShadow.Effect is System.Windows.Media.Effects.DropShadowEffect, "OsdWindow borderPanel must have DropShadowEffect for glowing ring");
             double margin = (window.Width - window.borderPanel.Width) / 2.0;
             Check.True(margin >= 15.0, $"Window must provide at least 15px transparent margin around borderPanel (actual: {margin}px)");
-            var dropShadow = (System.Windows.Media.Effects.DropShadowEffect)window.borderPanel.Effect;
+            var dropShadow = (System.Windows.Media.Effects.DropShadowEffect)window.panelShadow.Effect;
             Check.True(dropShadow.BlurRadius <= margin, "DropShadowEffect blur radius must not exceed window transparent margin to prevent clipping");
         }
         finally
@@ -1394,7 +1383,7 @@ static class UiCases
     private static void OsdDurationAndSoundVolumeKeycapsSupportClampingAndKeyboardInteraction()
     {
         var originalSettings = SettingsManager.Load();
-        using var audio = new AudioController();
+        using var audio = TestAudio.WithoutMicrophone();
         var window = new MainWindow(audio);
         try
         {
@@ -1482,8 +1471,8 @@ static class UiCases
             Check.Equal(1.8, window.borderPanel.BorderThickness.Left);
 
             // Glowing ring drop shadow
-            Check.True(window.borderPanel.Effect is System.Windows.Media.Effects.DropShadowEffect, "borderPanel must have DropShadowEffect for glowing ring");
-            var shadow = (System.Windows.Media.Effects.DropShadowEffect)window.borderPanel.Effect;
+            Check.True(window.panelShadow.Effect is System.Windows.Media.Effects.DropShadowEffect, "borderPanel must have DropShadowEffect for glowing ring");
+            var shadow = (System.Windows.Media.Effects.DropShadowEffect)window.panelShadow.Effect;
             Check.Equal(14.0, shadow.BlurRadius);
             Check.Equal(0.0, shadow.ShadowDepth);
 
@@ -1494,11 +1483,11 @@ static class UiCases
             Check.True(applyThemeMethod != null, "ApplyTheme must exist");
 
             applyThemeMethod!.Invoke(window, new object[] { false }); // Dark mode
-            updateMethod!.Invoke(window, new object[] { false }); // Active (Live)
+            updateMethod!.Invoke(window, new object[] { false, false }); // Active (Live)
 
             Check.Equal("ACTIVE", window.tbStatus.Text);
-            Check.Equal(13.5, window.tbStatus.FontSize);
-            Check.Equal(System.Windows.FontWeights.Bold, window.tbStatus.FontWeight);
+            Check.Equal(AppFont.Title, window.tbStatus.FontSize);
+            Check.Equal(System.Windows.FontWeights.SemiBold, window.tbStatus.FontWeight);
             var activeTextBrush = (System.Windows.Media.SolidColorBrush)window.tbStatus.Foreground;
             Check.Equal(System.Windows.Media.Colors.White, activeTextBrush.Color, "Active text must be pure white");
             var activeBorderBrush = (System.Windows.Media.SolidColorBrush)window.borderPanel.BorderBrush;
@@ -1510,11 +1499,11 @@ static class UiCases
             Check.True(activeBg.Color.R < 40, "Active background disc must be dark surface");
 
             // Test Muted State
-            updateMethod.Invoke(window, new object[] { true }); // Muted
+            updateMethod.Invoke(window, new object[] { true, false }); // Muted
 
             Check.Equal("MUTED", window.tbStatus.Text);
-            Check.Equal(13.5, window.tbStatus.FontSize);
-            Check.Equal(System.Windows.FontWeights.Bold, window.tbStatus.FontWeight);
+            Check.Equal(AppFont.Title, window.tbStatus.FontSize);
+            Check.Equal(System.Windows.FontWeights.SemiBold, window.tbStatus.FontWeight);
             var mutedTextBrush = (System.Windows.Media.SolidColorBrush)window.tbStatus.Foreground;
             Check.Equal(System.Windows.Media.Color.FromRgb(0xF8, 0x71, 0x71), mutedTextBrush.Color, "Muted text must be coral red #F87171");
             var mutedBorderBrush = (System.Windows.Media.SolidColorBrush)window.borderPanel.BorderBrush;
@@ -1587,33 +1576,31 @@ static class UiCases
         using var reader = new System.IO.StreamReader(stream!);
         string rawXaml = reader.ReadToEnd();
 
-        // 1. Windows 11 modern UI font family in MainWindow and OsdWindow (Google fonts ditched)
-        Check.True(rawXaml.Contains("Segoe UI Variable Text") && rawXaml.Contains("Segoe UI Variable Display"), "MainWindow XAML must specify Windows 11 Segoe UI Variable font family chain");
-        Check.True(!rawXaml.Contains("Roboto") && !rawXaml.Contains("Google Sans"), "MainWindow XAML must not contain Google fonts");
+        // 1. The typeface and its sizes have one source, AppFont (LookCases checks what is really drawn)
+        Check.True(rawXaml.Contains(@"FontFamily=""{x:Static m:AppFont.Family}""") && !rawXaml.Contains("Segoe"), "MainWindow XAML must take its font from AppFont");
+        Check.True(!System.Text.RegularExpressions.Regex.IsMatch(rawXaml, @"FontSize=""[\d.]+"""), "MainWindow XAML must take its text sizes from AppFont");
 
         using var osdStream = typeof(OsdWindow).Assembly.GetManifestResourceStream("MicMute.OsdWindow.xaml");
         Check.True(osdStream != null, "OsdWindow.xaml must be embedded");
         using var osdReader = new System.IO.StreamReader(osdStream!);
         string osdXaml = osdReader.ReadToEnd();
-        Check.True(osdXaml.Contains("Segoe UI Variable Display"), "OsdWindow XAML must specify Windows 11 Segoe UI Variable font family chain");
-        Check.True(!osdXaml.Contains("Roboto"), "OsdWindow XAML must not contain Google fonts");
+        Check.True(osdXaml.Contains(@"FontFamily=""{x:Static m:AppFont.Family}""") && !osdXaml.Contains("Segoe"), "OsdWindow XAML must take its font from AppFont");
 
         // 2. High brightness palette verification in dark mode (+10% white, +20% gray)
         Check.True(rawXaml.Contains(@"<SolidColorBrush x:Key=""TitleTextBrush"" Color=""#FFFFFF"" />"), "TitleTextBrush must be pure white (#FFFFFF)");
         Check.True(rawXaml.Contains(@"<SolidColorBrush x:Key=""TextWhiteBrush"" Color=""#FFFFFF"" />"), "TextWhiteBrush must be pure white (#FFFFFF)");
         Check.True(rawXaml.Contains(@"<SolidColorBrush x:Key=""TextGrayBrush"" Color=""#C1C1CC"" />"), "TextGrayBrush must be 20% brighter gray (#C1C1CC)");
         Check.True(rawXaml.Contains(@"<SolidColorBrush x:Key=""TextDimBrush"" Color=""#888892"" />"), "TextDimBrush must be 20% brighter (#888892)");
-        Check.True(rawXaml.Contains(@"<SolidColorBrush x:Key=""ToggleKnobBorderBrush"" Color=""#C1C1CC"" />"), "ToggleKnobBorderBrush must be #C1C1CC");
 
         // 3. Runtime instance verification
-        using var audio = new AudioController();
+        using var audio = TestAudio.WithoutMicrophone();
         var window = new MainWindow(audio);
         try
         {
             window.cbLightMode.IsChecked = false;
             Check.True(window.ShowInTaskbar, "MainWindow must show in Windows taskbar");
             Check.True(window.Icon != null, "MainWindow.Icon must be populated from embedded multi-resolution icon");
-            Check.True(window.FontFamily != null && window.FontFamily.Source.Contains("Segoe UI Variable"), "MainWindow FontFamily must use Windows 11 Segoe UI Variable font");
+            Check.Equal(AppFont.Family, window.FontFamily, "MainWindow must use the app's font");
 
             var titleBrush = (System.Windows.Media.SolidColorBrush)window.Resources["TitleTextBrush"];
             Check.Equal(System.Windows.Media.Color.FromRgb(255, 255, 255), titleBrush.Color);
@@ -1627,7 +1614,7 @@ static class UiCases
         }
     }
 
-    private static void SmoothMinimizeRestoreAndDropdownClearType()
+    private static void SmoothMinimizeRestoreAndDropdownText()
     {
         using var stream = typeof(MainWindow).Assembly.GetManifestResourceStream("MicMute.MainWindow.xaml");
         Check.True(stream != null, "MainWindow.xaml must be embedded");
@@ -1636,24 +1623,18 @@ static class UiCases
 
         // 1. Root transform and transition elements in XAML
         Check.True(rawXaml.Contains(@"x:Name=""rootBorder"""), "rootBorder must be defined in MainWindow.xaml");
-        Check.True(rawXaml.Contains(@"x:Name=""rootScaleTransform"""), "rootScaleTransform must be defined");
-        Check.True(rawXaml.Contains(@"x:Name=""rootTranslateTransform"""), "rootTranslateTransform must be defined");
         Check.True(rawXaml.Contains(@"x:Name=""themeTransitionOverlay"""), "themeTransitionOverlay must be defined");
         Check.True(rawXaml.Contains(@"x:Name=""themeIconRot"""), "themeIconRot must be defined");
 
-        // 2. Dropdown text sharpness, dynamic popup typography, and ClearType hints
-        Check.True(rawXaml.Contains(@"x:Key=""PopupTextFormattingMode"">Display</TextFormattingMode>"), "Display formatting mode must be configured for native 1.0 popups");
-        Check.True(rawXaml.Contains(@"x:Key=""PopupTextRenderingMode"">ClearType</TextRenderingMode>"), "ClearType rendering mode must be configured for native 1.0 popups");
-        Check.True(rawXaml.Contains(@"RenderOptions.ClearTypeHint=""Enabled"""), "ClearTypeHint must be enabled for layered dropdown popups");
+        // 2. Menus and lists draw text like the window they belong to, without ClearType's colored edges
+        Check.True(!rawXaml.Contains("ClearTypeHint") && !rawXaml.Contains(">ClearType<"), "no text may use ClearType");
 
         // 3. Runtime element bindings
-        using var audio = new AudioController();
+        using var audio = TestAudio.WithoutMicrophone();
         var window = new MainWindow(audio);
         try
         {
             Check.True(window.rootBorder != null, "rootBorder must be bound at runtime");
-            Check.True(window.rootScaleTransform != null, "rootScaleTransform must be bound at runtime");
-            Check.True(window.rootTranslateTransform != null, "rootTranslateTransform must be bound at runtime");
             Check.True(window.themeTransitionOverlay != null, "themeTransitionOverlay must be bound at runtime");
             Check.True(window.themeIconRot != null, "themeIconRot must be bound at runtime");
 
@@ -1704,25 +1685,25 @@ static class UiCases
         }
     }
 
-    private static void HeroHotkeyCenterLockedAndThemeMoonAlignedAndBoldTypography()
+    private static void HeroHotkeyCenterLockedAndThemeMoonAligned()
     {
         using var stream = typeof(MainWindow).Assembly.GetManifestResourceStream("MicMute.MainWindow.xaml");
         Check.True(stream != null, "MainWindow.xaml must be embedded");
         using var reader = new System.IO.StreamReader(stream!);
         string rawXaml = reader.ReadToEnd();
 
-        // 1. Verify XAML structural constraints for centering and Bold typography
-        Check.True(rawXaml.Contains(@"FontWeight=""Bold"""), "Window must specify Bold font weight");
+        // 1. Verify XAML structural constraints for centering
+        Check.True(!rawXaml.Contains(@"FontWeight=""Bold"""), "Bold is not among the built-in weights");
         Check.True(rawXaml.Contains(@"x:Name=""borderStatusCapsule"""), "borderStatusCapsule must be defined");
         Check.True(rawXaml.Contains(@"Width=""158"""), "borderStatusCapsule must have invariant width 158");
 
         // 2. Runtime verification of coordinates and theme icon
-        using var audio = new AudioController();
+        using var audio = TestAudio.WithoutMicrophone();
         var window = new MainWindow(audio);
         try
         {
             window.cbLightMode.IsChecked = false;
-            Check.Equal(System.Windows.FontWeights.Bold, window.FontWeight);
+            Check.Equal(System.Windows.FontWeights.Medium, window.FontWeight);
 
             // Verify live vs muted layout invariance
             window.Measure(new System.Windows.Size(412, 700));
@@ -1756,7 +1737,7 @@ static class UiCases
 
     private static void OsdDurationSliderDimmingReflectsOsdToggle()
     {
-        using var audio = new AudioController();
+        using var audio = TestAudio.WithoutMicrophone();
         var window = new MainWindow(audio);
         try
         {
@@ -1790,8 +1771,7 @@ static class UiCases
         using var reader = new System.IO.StreamReader(stream!);
         string rawXaml = reader.ReadToEnd();
 
-        // 1. Verify X and Y properties in rootTranslateTransform and panelOsdDuration in SettingsWindow
-        Check.True(rawXaml.Contains(@"x:Name=""rootTranslateTransform"" X=""0.0"" Y=""0.0"""), "rootTranslateTransform must declare X=0.0 and Y=0.0");
+        // 1. Verify panelOsdDuration in SettingsWindow
         using var settingsStream = typeof(SettingsWindow).Assembly.GetManifestResourceStream("MicMute.SettingsWindow.xaml");
         Check.True(settingsStream != null, "SettingsWindow.xaml must be embedded");
         using var settingsReader = new System.IO.StreamReader(settingsStream!);
@@ -1799,14 +1779,13 @@ static class UiCases
         Check.True(settingsRawXaml.Contains(@"x:Name=""panelOsdDuration"""), "panelOsdDuration must be declared in SettingsWindow.xaml");
 
         // 2. Runtime verification of tray open animation
-        using var audio = new AudioController();
+        using var audio = TestAudio.WithoutMicrophone();
         var window = new MainWindow(audio);
         try
         {
             Check.True(typeof(MainWindow).GetMethod("PlayOpenFromTrayAnimation") != null, "PlayOpenFromTrayAnimation method must exist");
             Check.True(typeof(MainWindow).GetMethod("CenterOnScreen") != null, "CenterOnScreen method must exist");
             Check.True(window.panelOsdDuration != null, "panelOsdDuration must be bound at runtime");
-            Check.True(window.rootTranslateTransform != null, "rootTranslateTransform must be bound at runtime");
 
             // Execute PlayOpenFromTrayAnimation with a mock tray location - must not throw
             window.PlayOpenFromTrayAnimation(new System.Drawing.Point(100, 100));
@@ -1834,7 +1813,7 @@ static class UiCases
         Check.True(rawXaml.Contains(@"AppDropdownItemButtonStyle"), "AppDropdownItemButtonStyle must be declared in XAML");
 
         // 2. Runtime verification of bindings and interactions
-        using var audio = new AudioController();
+        using var audio = TestAudio.WithoutMicrophone();
         var window = new MainWindow(audio);
         try
         {
@@ -1893,7 +1872,7 @@ static class UiCases
         Check.True(maNoActivate != null, "MA_NOACTIVATE must be defined on OsdWindow");
         Check.Equal(3, (int)maNoActivate!.GetValue(null)!);
 
-        using var audio = new AudioController();
+        using var audio = TestAudio.WithoutMicrophone();
         var window = new MainWindow(audio);
         try
         {
@@ -1952,7 +1931,7 @@ static class UiCases
 
     private static void KeycapInputBoxesSingleClickShowsCaretAndDoubleClickSelectsAll()
     {
-        using var audio = new AudioController();
+        using var audio = TestAudio.WithoutMicrophone();
         var window = new MainWindow(audio);
         try
         {
@@ -2040,7 +2019,7 @@ static class UiCases
 
     private static void MenuOutsideClickDismissalAndOsdSpamResilience()
     {
-        using var audio = new AudioController();
+        using var audio = TestAudio.WithoutMicrophone();
         var window = new MainWindow(audio);
         try
         {
@@ -2100,10 +2079,9 @@ static class UiCases
 
             // 3. Tray animation uses DPI-aware transient BitmapCache during motion and clears it on close/rest
             window.PlayOpenFromTrayAnimation(new System.Drawing.Point(500, 500));
-            Check.True(window.rootBorder != null && window.rootBorder.CacheMode is System.Windows.Media.BitmapCache,
-                "rootBorder must enable transient BitmapCache during tray open animation for smooth layered motion");
+            Check.True(window.contentScrollViewer.CacheMode is System.Windows.Media.BitmapCache, "the content must be drawn once and reused while the window fades in");
             window.Close();
-            Check.True(window.rootBorder!.CacheMode == null, "rootBorder must clear transient BitmapCache on close");
+            Check.True(window.contentScrollViewer.CacheMode == null, "the picture must be released on close");
         }
         finally
         {
@@ -2114,7 +2092,7 @@ static class UiCases
     private static void PowerModesAndMouseShortcutAndMenuActions()
     {
         AppSettings originalSettings = SettingsManager.Load();
-        using var audio = new AudioController();
+        using var audio = TestAudio.WithoutMicrophone();
         var window = new MainWindow(audio);
         try
         {
@@ -2153,24 +2131,24 @@ static class UiCases
             // 3. Startup mic state cycling
             window.BtnMenuStartupState_Click(window.btnMenuStartupState!, new System.Windows.RoutedEventArgs());
             Check.Equal(1, SettingsManager.Load().StartupMuteMode);
-            Check.Equal("Startup: Always Muted", window.tbMenuStartupState?.Text);
+            Check.Equal("Muted", window.tbMenuStartupBadge?.Text);
             window.BtnMenuStartupState_Click(window.btnMenuStartupState!, new System.Windows.RoutedEventArgs());
             Check.Equal(2, SettingsManager.Load().StartupMuteMode);
-            Check.Equal("Startup: Always Live", window.tbMenuStartupState?.Text);
+            Check.Equal("Live", window.tbMenuStartupBadge?.Text);
             window.BtnMenuStartupState_Click(window.btnMenuStartupState!, new System.Windows.RoutedEventArgs());
             Check.Equal(0, SettingsManager.Load().StartupMuteMode);
-            Check.Equal("Startup: Keep Last", window.tbMenuStartupState?.Text);
+            Check.Equal("Keep Last", window.tbMenuStartupBadge?.Text);
 
             // 4. Sync All Microphones & Mute Lock toggles
             window.BtnMenuSyncAllMics_Click(window.btnMenuSyncAllMics!, new System.Windows.RoutedEventArgs());
             Check.True(SettingsManager.Load().SyncAllMicrophones, "SyncAllMicrophones should enable");
             Check.True(audio.SyncAllMicrophones, "AudioController.SyncAllMicrophones should sync");
-            Check.Equal("Sync All Mics: On", window.tbMenuSyncAllMics?.Text);
+            Check.Equal("ON", window.tbMenuSyncBadge?.Text);
 
             window.BtnMenuLockMute_Click(window.btnMenuLockMute!, new System.Windows.RoutedEventArgs());
             Check.True(SettingsManager.Load().LockMuteState, "LockMuteState should enable");
             Check.True(audio.LockMuteState, "AudioController.LockMuteState should sync");
-            Check.Equal("Mute Lock: On", window.tbMenuLockMute?.Text);
+            Check.Equal("ON", window.tbMenuLockBadge?.Text);
 
             // 5. GitHub Update check & About menu feedback
             window.BtnMenuCheckUpdates_Click(window.btnMenuCheckUpdates!, new System.Windows.RoutedEventArgs());
@@ -2202,7 +2180,6 @@ static class UiCases
         PixelRect topRect = UiBehavior.CalculateOsdPositionInPixels(screen, size, "Top");
         PixelRect centerRect = UiBehavior.CalculateOsdPositionInPixels(screen, size, "Center");
         PixelRect bottomRect = UiBehavior.CalculateOsdPositionInPixels(screen, size, "Bottom");
-        Check.Equal(UiBehavior.CenterInPixels(screen, size), centerRect, "Center placement must match CenterInPixels");
         Check.Equal(centerRect.Left, topRect.Left, "Top OSD must stay horizontally centered");
         Check.Equal(centerRect.Left, bottomRect.Left, "Bottom OSD must stay horizontally centered");
         Check.True(topRect.Top < centerRect.Top && centerRect.Top < bottomRect.Top,
@@ -2311,7 +2288,7 @@ static class UiCases
 
         // 4. MainWindow refinements (no voice metering, clean segmented OSD position, monochrome pills & chips, theme-aware modal)
         AppSettings originalSettings = SettingsManager.Load();
-        using var audio = new AudioController();
+        using var audio = TestAudio.WithoutMicrophone();
         var window = new MainWindow(audio);
         try
         {
@@ -2460,7 +2437,7 @@ static class UiCases
             "non-finite work area must fall back to 1.0");
 
         // 2. Real MainWindow layout verification with a long laptop microphone name across laptop/desktop resolutions
-        using var audio = new AudioController();
+        using var audio = TestAudio.WithoutMicrophone();
         var window = new MainWindow(audio);
         try
         {
@@ -2571,12 +2548,6 @@ static class UiCases
             Check.True(window.CurrentUiScale < 1.0, "compact 800x400 display must engage adaptive scaling < 1.0");
             Check.True(window.contentScrollViewer.ScrollableWidth <= 0.5, "live shown scaled window must have zero horizontal scroll");
             Check.True(window.contentScrollViewer.ScrollableHeight <= 0.5, "live shown scaled window must have zero vertical scroll");
-            Check.Equal(System.Windows.Media.TextFormattingMode.Ideal,
-                (System.Windows.Media.TextFormattingMode)window.Resources["PopupTextFormattingMode"],
-                "scaled laptop popups must switch to Ideal text formatting to avoid pre-scale pixel-snapping blur");
-            Check.Equal(System.Windows.Media.TextRenderingMode.Auto,
-                (System.Windows.Media.TextRenderingMode)window.Resources["PopupTextRenderingMode"],
-                "scaled laptop popups must switch to Auto text rendering");
 
             // Verify mic dropdown popup matches ComboBox toggle width 1:1 (no double-scaling) and isolates shadow
             window.cbDevices.IsDropDownOpen = true;
@@ -2617,14 +2588,8 @@ static class UiCases
                 $"App menu width ratio ({actualMenuRatio:F3}) must match single-scaled ratio ({expectedMenuRatio:F3}), not double-scaled");
             window.popupAppMenu.IsOpen = false;
 
-            // Verify native 1.0 desktop scale restores Display + ClearType popup typography
             window.ApplyAdaptiveBounds(new DipRect(0, 0, 1920, 1032), isInitialPlacement: false);
-            Check.Equal(System.Windows.Media.TextFormattingMode.Display,
-                (System.Windows.Media.TextFormattingMode)window.Resources["PopupTextFormattingMode"],
-                "native 1.0 popups must use Display text formatting");
-            Check.Equal(System.Windows.Media.TextRenderingMode.ClearType,
-                (System.Windows.Media.TextRenderingMode)window.Resources["PopupTextRenderingMode"],
-                "native 1.0 popups must use ClearType text rendering");
+            Check.Equal(1.0, window.CurrentUiScale, "a normal screen must bring back the full size");
         }
         finally
         {
@@ -2727,7 +2692,7 @@ static class UiCases
         }
 
         // 5. Visual indicators on MainWindow (title version, dot, menu badge, inline progress banner)
-        using var audio = new AudioController();
+        using var audio = TestAudio.WithoutMicrophone();
         var window = new MainWindow(audio);
         try
         {
@@ -2816,16 +2781,16 @@ static class UiCases
         Check.True(narrowPlaced.Left >= narrowWa.Left && narrowPlaced.Left + narrowPlaced.Width <= narrowWa.Left + narrowWa.Width + 0.5,
             "Narrow fallback must stay cleanly inside work area");
 
-        // 3. Verify version bump tracking (1.0.11)
-        Check.Equal("1.0.11", UpdateManager.GetCurrentVersionDisplay(), "App version must reflect +0.0.1 bump to 1.0.11");
+        // 3. The version is shown consistently
+        Check.Equal(System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(MainWindow).Assembly)!.InformationalVersion, UpdateManager.GetCurrentVersionDisplay(), "every place that shows the version must agree");
 
         // 4. Runtime verification of Settings toggle, gear rotation, SettingsWindow open/close, theme sync & lifecycle
-        using var audio = new AudioController();
+        using var audio = TestAudio.WithoutMicrophone();
         var window = new MainWindow(audio);
         try
         {
-            Check.Equal("v1.0.11", window.tbTitleVersion?.Text, "Title bar must show v1.0.11");
-            Check.Equal("Version 1.0.11", window.tbMenuVersion?.Text, "App menu must show Version 1.0.11");
+            Check.Equal("v" + UpdateManager.GetCurrentVersionDisplay(), window.tbTitleVersion?.Text, "Title bar must show the version");
+            Check.Equal("Version " + UpdateManager.GetCurrentVersionDisplay(), window.tbMenuVersion?.Text, "App menu must show the version");
             Check.True(window.btnSettingsToggle != null, "btnSettingsToggle must be bound");
             Check.True(window.settingsGearRot != null, "settingsGearRot must be bound");
             Check.True(window._settingsWindow != null, "SettingsPopupWindow must be initialized");
@@ -2869,29 +2834,18 @@ static class UiCases
 
     private static void ModernMotionCurvesGlidingPillAndZeroLinearKeyframes()
     {
-        // 1. Verify MainWindow.xaml has zero linear SplineDoubleKeyFrames missing KeySpline
+        // 1. Templates only name states; UiMotion supplies the movement
         using var mainStream = typeof(MainWindow).Assembly.GetManifestResourceStream("MicMute.MainWindow.xaml");
         Check.True(mainStream != null, "MainWindow.xaml must be embedded");
         using var mainReader = new System.IO.StreamReader(mainStream!);
         string mainXaml = mainReader.ReadToEnd();
-        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(mainXaml, @"<SplineDoubleKeyFrame\b[^>]*/>"))
-        {
-            Check.True(m.Value.Contains("KeySpline="), $"Every SplineDoubleKeyFrame must define KeySpline (found linear keyframe: {m.Value})");
-        }
-
-        // 2. Verify Hero ripple/slash, ToggleSwitch isolated hover/squish, and GPU Slider thumb transforms
+        Check.True(!mainXaml.Contains("Storyboard") && !mainXaml.Contains("Duration=\"0:"), "templates must not bring their own timings");
         Check.True(mainXaml.Contains(@"x:Name=""heroRippleRing"""), "Hero button must declare expanding ripple ring");
-        Check.True(mainXaml.Contains(@"x:Name=""pressScale"""), "Hero button must separate pressScale from hover gridScale");
-        Check.True(mainXaml.Contains(@"x:Name=""slashScale"""), "Hero button must animate mute slash");
-        Check.True(mainXaml.Contains(@"x:Name=""knobSquishScale""") && mainXaml.Contains(@"x:Name=""knobHoverScale"""),
-            "ToggleSwitch must isolate knobSquishScale from knobHoverScale");
-        Check.True(mainXaml.Contains(@"x:Name=""thumbHoverScale""") && mainXaml.Contains(@"x:Name=""thumbDragScale"""),
-            "Slider thumb must use GPU ScaleTransform instead of layout Width/Height resizing");
         Check.True(!mainXaml.Contains(@"TargetName=""thumbCircle"" Property=""Width"""),
             "Slider thumb must not snap layout Width on hover/drag");
 
         // 3. Verify SettingsWindow gliding pill & synchronized theme overlay, and OsdWindow translate transform
-        using var audio = new AudioController();
+        using var audio = TestAudio.WithoutMicrophone();
         var window = new MainWindow(audio);
         var osd = new OsdWindow();
         try
@@ -2900,7 +2854,6 @@ static class UiCases
             Check.True(settingsWin.settingsThemeOverlay != null, "SettingsWindow must bind synchronized theme crossfade overlay");
             Check.True(settingsWin.borderOsdPosPill != null && settingsWin.osdPosPillTranslate != null,
                 "SettingsWindow must bind gliding OSD position pill indicator");
-            Check.True(osd.panelTranslateTransform != null, "OsdWindow must bind panelTranslateTransform");
 
             // Measure SettingsWindow so gridOsdPosition has real width and verify pill translates across Center -> Bottom -> Top
             settingsWin.settingsScaleHost!.Measure(new System.Windows.Size(412, 600));
@@ -2916,11 +2869,10 @@ static class UiCases
             Check.True(xCenter == 0.0 && xBottom > xCenter + 40.0 && xTop > xBottom + 40.0,
                 $"Gliding pill X positions must advance cleanly across segments (Center={xCenter:F1}, Bottom={xBottom:F1}, Top={xTop:F1})");
 
-            // Verify transient GPU BitmapCache helper enables and clears cleanly
-            UiMotion.EnableTransientCache(window.rootBorder, window);
-            Check.True(window.rootBorder!.CacheMode is System.Windows.Media.BitmapCache, "EnableTransientCache must attach BitmapCache");
-            UiMotion.ClearTransientCache(window.rootBorder);
-            Check.True(window.rootBorder.CacheMode == null, "ClearTransientCache must release CacheMode cleanly");
+            UiMotion.EnableCache(window.rootBorder, window);
+            Check.True(window.rootBorder!.CacheMode is System.Windows.Media.BitmapCache, "EnableCache must attach a BitmapCache");
+            UiMotion.ClearCache(window.rootBorder);
+            Check.True(window.rootBorder.CacheMode == null, "ClearCache must release it");
         }
         finally
         {
@@ -2932,7 +2884,7 @@ static class UiCases
     private static void MemoryLeakCleanupAndResourceLifecycle()
     {
         // 1. Hotkey recording pulse brush is tracked and cleared cleanly on cancel/close
-        using var audio = new AudioController();
+        using var audio = TestAudio.WithoutMicrophone();
         var window = new MainWindow(audio);
         try
         {
@@ -2992,22 +2944,14 @@ static class UiCases
     {
         // 1. Alpha-safe GPU BitmapCache (EnableClearType == false so layered windows never trigger alpha-ClearType software fallback)
         var dummyBorder = new System.Windows.Controls.Border();
-        UiMotion.EnableTransientCache(dummyBorder);
+        UiMotion.EnableCache(dummyBorder);
         var transientCache = dummyBorder.CacheMode as System.Windows.Media.BitmapCache;
         Check.True(transientCache != null && !transientCache.EnableClearType,
-            "UiMotion.EnableTransientCache must disable EnableClearType on layered transparent surfaces");
-        UiMotion.ClearTransientCache(dummyBorder);
+            "UiMotion.EnableCache must disable EnableClearType on layered transparent surfaces");
+        UiMotion.ClearCache(dummyBorder);
 
-        // 2. Unclipped whole-window transition bounds math
-        double settingsHorizontalInset = (412.0 * (1.0 - SettingsWindow.OpenTransitionScale)) / 2.0;
-        Check.True(SettingsWindow.OpenTransitionDeltaX < settingsHorizontalInset,
-            $"SettingsWindow OpenTransitionDeltaX ({SettingsWindow.OpenTransitionDeltaX}) must stay strictly inside scale inset ({settingsHorizontalInset:F2})");
-        Check.True(SettingsWindow.ExitTransitionDeltaX < settingsHorizontalInset,
-            $"SettingsWindow ExitTransitionDeltaX ({SettingsWindow.ExitTransitionDeltaX}) must stay strictly inside scale inset ({settingsHorizontalInset:F2})");
-
-        double mainVerticalInset = (400.0 * (1.0 - MainWindow.WindowTransitionScale)) / 2.0;
-        Check.True(MainWindow.WindowTransitionDeltaY < mainVerticalInset,
-            $"MainWindow WindowTransitionDeltaY ({MainWindow.WindowTransitionDeltaY}) must stay strictly inside scale inset ({mainVerticalInset:F2})");
+        // 2. The content slides inside its own margin, so nothing is cut off at the window edge
+        Check.True(SettingsWindow.ContentOffset < 14.0, "the settings content must stay inside its 14px margin");
 
         // 3. Zero per-frame DropShadowEffects on interactive controls & GPU-cached sibling shadows on popups/modals
         using var mainStream = typeof(MainWindow).Assembly.GetManifestResourceStream("MicMute.MainWindow.xaml");
@@ -3021,7 +2965,7 @@ static class UiCases
             "All 3 sibling shadow layers in MainWindow.xaml must carry persistent GPU BitmapCache");
 
         // 4. Frozen shared muted brushes on MainWindow
-        using var audio = new AudioController();
+        using var audio = TestAudio.WithoutMicrophone();
         var window = new MainWindow(audio);
         try
         {
@@ -3047,19 +2991,15 @@ static class UiCases
                 System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
             var osd = instField?.GetValue(null) as OsdWindow;
             Check.True(osd != null, "OsdWindow instance must exist after ShowOsd");
-            Check.Equal(new System.Windows.Point(0.5, 0.5), osd!.borderPanel.RenderTransformOrigin,
-                "OSD borderPanel must expand from exact center (0.5, 0.5)");
-            Check.True(osd.borderPanel.CacheMode is System.Windows.Media.BitmapCache osdCache && !osdCache.EnableClearType,
+            Check.Equal(new System.Windows.Point(0.5, 0.5), osd!.panelHost.RenderTransformOrigin,
+                "OSD panel must expand from exact center (0.5, 0.5)");
+            Check.True(osd.panelHost.CacheMode is System.Windows.Media.BitmapCache osdCache && !osdCache.EnableClearType,
                 "OSD borderPanel must keep a persistent alpha-safe BitmapCache so DropShadowEffect never re-runs per frame");
-            Check.Equal(0.0, osd.panelTranslateTransform!.X, "OSD entrance X translation must stay locked at 0");
-            Check.Equal(0.0, osd.panelTranslateTransform.Y, "OSD entrance Y translation must stay locked at 0 (not sliding from below)");
             Check.True(osd.panelScaleTransform!.ScaleX <= 1.001, "OSD smooth decelerate entrance must not overshoot above 1.0");
 
             // Rapid toggle pulse while visible keeps Y == 0 and keeps persistent cache intact
             OsdWindow.ShowOsd(false, 0.12);
-            Check.Equal(0.0, osd.panelTranslateTransform.X, "OSD pulse X translation must stay locked at 0");
-            Check.Equal(0.0, osd.panelTranslateTransform.Y, "OSD pulse Y translation must stay locked at 0");
-            Check.True(osd.borderPanel.CacheMode is System.Windows.Media.BitmapCache,
+            Check.True(osd.panelHost.CacheMode is System.Windows.Media.BitmapCache,
                 "OSD borderPanel must not tear down BitmapCache during pulse");
 
             // Pump dispatcher past 0.12s duration so exit fade begins and verify exit stays centered (Y == 0)
@@ -3069,7 +3009,6 @@ static class UiCases
                 osd.Dispatcher.Invoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() => { }));
                 System.Threading.Thread.Sleep(15);
             }
-            Check.Equal(0.0, osd.panelTranslateTransform.Y, "OSD exit Y translation must stay locked at 0 (no downward drop)");
         }
         finally
         {
@@ -3077,109 +3016,174 @@ static class UiCases
         }
     }
 
-    private sealed class StubOutputVolumeAudioController : AudioController
+    /// <summary>Runs an action with its own empty settings folder.</summary>
+    private static void WithOwnSettings(AppSettings settings, Action<SettingsStore> action)
     {
-        public int SimulatedOutputVolume { get; set; }
-
-        public StubOutputVolumeAudioController(int simulatedOutputVolume)
-        {
-            SimulatedOutputVolume = simulatedOutputVolume;
-        }
-
-        public override int GetDefaultOutputVolumePercent(int fallback = UiBehavior.DefaultSoundVolume)
-            => Math.Clamp(SimulatedOutputVolume, UiBehavior.MinimumSoundVolume, UiBehavior.MaximumSoundVolume);
-    }
-
-    private static void SoundVolumeInitializesFromWindowsOutputUntilManuallyCustomized()
-    {
-        string tempRoot = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "MicMute.SoundVolSync." + Guid.NewGuid().ToString("N"));
-        string defaultDir = System.IO.Path.Combine(tempRoot, "default");
-        string appDir = System.IO.Path.Combine(tempRoot, "app");
-        System.IO.Directory.CreateDirectory(defaultDir);
-        System.IO.Directory.CreateDirectory(appDir);
-        int originalAudioFeedbackVol = AudioFeedback.CurrentVolume;
-
-        using var testStore = new SettingsStore(defaultDir, appDir);
-        SettingsStore previousStore = SettingsManager.ReplaceStoreForTesting(testStore);
-        try
-        {
-            // 1. First launch (uncustomized): initializes from Windows output volume (55%)
-            using (var audio = new StubOutputVolumeAudioController(55))
-            {
-                var window = new MainWindow(audio);
-                try
-                {
-                    Check.Equal(55.0, window.sliderSoundVolume.Value, "First launch slider must match Windows output volume (55%)");
-                    Check.Equal("55", window.txtSoundVolume.Text, "First launch keycap text must match Windows output volume (55%)");
-                    Check.Equal(55, AudioFeedback.CurrentVolume, "AudioFeedback volume must initialize to Windows output volume (55%)");
-                    Check.True(!SettingsManager.Load().SoundVolumeCustomized, "Auto-sync must not mark SoundVolumeCustomized as true");
-                }
-                finally
-                {
-                    window.Close();
-                }
-            }
-
-            // 2. Subsequent launch while still uncustomized tracks updated Windows volume (40%)
-            using (var audio = new StubOutputVolumeAudioController(40))
-            {
-                var window = new MainWindow(audio);
-                try
-                {
-                    Check.Equal(40.0, window.sliderSoundVolume.Value, "Uncustomized relaunch must pick up new Windows volume (40%)");
-                    Check.Equal("40", window.txtSoundVolume.Text);
-
-                    // User manually adjusts slider to 78% -> locks in custom preference
-                    window.sliderSoundVolume.Value = 78;
-                    Check.Equal(78, SettingsManager.Load().SoundVolume);
-                    Check.True(SettingsManager.Load().SoundVolumeCustomized, "Manual slider change must persist SoundVolumeCustomized = true");
-                }
-                finally
-                {
-                    window.Close();
-                }
-            }
-
-            // 3. Subsequent launch after manual adjustment preserves user's 78% even when Windows is at 25%
-            using (var audio = new StubOutputVolumeAudioController(25))
-            {
-                var window = new MainWindow(audio);
-                try
-                {
-                    Check.Equal(78.0, window.sliderSoundVolume.Value, "Customized volume (78%) must be preserved across restarts");
-                    Check.Equal("78", window.txtSoundVolume.Text);
-                    Check.Equal(78, AudioFeedback.CurrentVolume);
-                    Check.True(SettingsManager.Load().SoundVolumeCustomized);
-                }
-                finally
-                {
-                    window.Close();
-                }
-            }
-
-            // 4. Reset Settings clears customization and re-syncs to current Windows output volume (62%)
-            SettingsManager.ResetAllSettings();
-            using (var audio = new StubOutputVolumeAudioController(62))
-            {
-                var window = new MainWindow(audio);
-                try
-                {
-                    Check.Equal(62.0, window.sliderSoundVolume.Value, "After Reset Settings, slider must re-sync to Windows output volume (62%)");
-                    Check.Equal("62", window.txtSoundVolume.Text);
-                    Check.True(!SettingsManager.Load().SoundVolumeCustomized);
-                }
-                finally
-                {
-                    window.Close();
-                }
-            }
-        }
+        string root = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "MicMute.OwnSettings." + Guid.NewGuid().ToString("N"));
+        string defaults = System.IO.Directory.CreateDirectory(System.IO.Path.Combine(root, "default")).FullName;
+        string app = System.IO.Directory.CreateDirectory(System.IO.Path.Combine(root, "app")).FullName;
+        using var store = new SettingsStore(defaults, app);
+        store.Save(settings);
+        SettingsStore previous = SettingsManager.ReplaceStoreForTesting(store);
+        int volume = AudioFeedback.CurrentVolume;
+        try { action(store); }
         finally
         {
-            SettingsManager.ReplaceStoreForTesting(previousStore);
-            AudioFeedback.SetVolume(originalAudioFeedbackVol);
-            try { if (System.IO.Directory.Exists(tempRoot)) System.IO.Directory.Delete(tempRoot, recursive: true); } catch { }
+            SettingsManager.ReplaceStoreForTesting(previous);
+            AudioFeedback.SetVolume(volume);
+            try { System.IO.Directory.Delete(root, recursive: true); } catch { }
         }
     }
-}
 
+    private static void Pump(int milliseconds)
+    {
+        var frame = new System.Windows.Threading.DispatcherFrame();
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(milliseconds) };
+        timer.Tick += (_, _) => { timer.Stop(); frame.Continue = false; };
+        timer.Start();
+        System.Windows.Threading.Dispatcher.PushFrame(frame);
+    }
+
+    private static void ChimePlaysAtWindowsVolumeUnlessChanged() => WithOwnSettings(new AppSettings(), _ =>
+    {
+        int ChimeVolumeAfterLaunch(Action<MainWindow>? then = null)
+        {
+            using var audio = TestAudio.WithoutMicrophone();
+            var window = new MainWindow(audio);
+            try
+            {
+                Check.Equal(window.sliderSoundVolume.Value, (double)AudioFeedback.CurrentVolume);
+                Check.Equal(window.txtSoundVolume.Text, AudioFeedback.CurrentVolume.ToString());
+                int volume = AudioFeedback.CurrentVolume;
+                then?.Invoke(window);
+                return volume;
+            }
+            finally { window.Close(); }
+        }
+
+        Check.Equal(100, ChimeVolumeAfterLaunch(w => w.sliderSoundVolume.Value = 78), "100% of the Windows volume by default");
+        Check.Equal(78, SettingsManager.Load().SoundVolume);
+        Check.Equal(78, ChimeVolumeAfterLaunch(), "the user's choice survives a restart");
+        SettingsManager.ResetAllSettings();
+        Check.Equal(100, ChimeVolumeAfterLaunch(), "a reset returns to 100%");
+    });
+
+    private static void HoldShortcutIsWiredUp() => WithOwnSettings(new AppSettings { Hotkey = System.Windows.Input.Key.F24, HoldKeyMode = true, EnableOsd = false }, _ =>
+    {
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var mics = new FakeMicrophones();
+        var mic = mics.Plug("m", muted: true);
+        using var audio = new AudioController(() => mics);
+        audio.SetTargetDevice("");
+        audio.Settle();
+        var window = new MainWindow(audio);
+        try
+        {
+            void Raise(string handler) { typeof(MainWindow).GetMethod(handler, flags)!.Invoke(window, null); audio.Settle(); }
+            Raise("HotkeyManager_HotkeyPressed");
+            Check.True(!mic.Muted, "pressing opens the microphone");
+            Raise("HotkeyManager_HotkeyReleased");
+            Check.True(mic.Muted, "releasing closes it");
+            Raise("HotkeyManager_HotkeyPressed");
+            window.StartRecordingHotkey();
+            audio.Settle();
+            Check.True(mic.Muted, "recording a new shortcut mid-press must not leave the microphone open");
+        }
+        finally { window.Close(); }
+    });
+
+    private static void WindowsDefaultCanBeChosenAgain() => WithOwnSettings(new AppSettings { Hotkey = System.Windows.Input.Key.F24, SelectedDeviceId = "a", EnableOsd = false }, _ =>
+    {
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var mics = new FakeMicrophones();
+        mics.Plug("a");
+        mics.Plug("b");
+        using var audio = new AudioController(() => mics);
+        audio.SetTargetDevice("a");
+        audio.Settle();
+        var window = new MainWindow(audio);
+        string? Selected() => (window.cbDevices.SelectedItem as AudioDevice)?.Id;
+        try
+        {
+            Pump(200);
+            Check.Equal("a", Selected());
+            window.cbDevices.SelectedIndex = 0;
+            audio.Settle();
+            Check.Equal("", SettingsManager.Load().SelectedDeviceId, "the first entry means: follow Windows");
+            Check.Equal("b", audio.CurrentDeviceId);
+            mics.Plug("c");
+            Pump(1200);
+            Check.Equal("c", audio.CurrentDeviceId, "and it really follows");
+            Check.Equal("", Selected());
+
+            window.cbDevices.SelectedItem = ((System.Collections.Generic.List<AudioDevice>)window.cbDevices.ItemsSource).Find(d => d.Id == "a");
+            audio.Settle();
+            Check.Equal("a", audio.CurrentDeviceId);
+            typeof(MainWindow).GetMethod("ExecuteResetSettings", flags)!.Invoke(window, null);
+            Pump(300);
+            Check.Equal("c", audio.CurrentDeviceId);
+            Check.Equal("", Selected(), "after a reset the list must show what is in use");
+        }
+        finally { window.Close(); }
+    });
+
+    private static void UpdateWaitsForTheUser()
+    {
+        using var audio = TestAudio.WithoutMicrophone();
+        var window = new MainWindow(audio);
+        var update = new UpdateInfo(new Version(1, 0, 0), new Version(9, 9, 9), "v9.9.9", "MicMute-win-x64.zip",
+            "https://example.invalid/a.zip", "https://example.invalid/SHA256SUMS.txt", 640000, "https://example.invalid/");
+        string? announced = null;
+        window.UpdateFound += (_, version) => announced = version;
+        try
+        {
+            window.Show();
+            window.ShowUpdateAvailable(update, askNow: false);
+            Check.Equal("9.9.9", announced, "an automatic check only announces the update");
+            Check.Equal(UpdatePhase.Available, window.CurrentUpdatePhase);
+            Check.Equal("NEW", window.tbMenuUpdateBadge?.Text);
+            Check.Equal(System.Windows.Visibility.Collapsed, window.borderModalOverlay!.Visibility);
+
+            window.OfferPendingUpdate(canInstall: true);
+            Check.Equal(System.Windows.Visibility.Visible, window.borderModalOverlay.Visibility, "installing must be confirmed");
+            Check.Equal("Install MicMute v9.9.9?", window.tbModalTitle?.Text);
+            Check.Equal("Install", window.btnModalConfirm?.Content as string);
+            window.BtnModalCancel_Click(window.btnModalCancel!, new System.Windows.RoutedEventArgs());
+            Check.Equal(UpdatePhase.Available, window.CurrentUpdatePhase, "cancelling starts nothing and keeps the offer");
+        }
+        finally { window.Close(); }
+    }
+
+    private static void StartupStateIsSkippedOnlyForRestarts()
+    {
+        Check.True(UiBehavior.StartupMuteRequest(1, Array.Empty<string>()) == true);
+        Check.True(UiBehavior.StartupMuteRequest(2, new[] { "--minimized" }) == false);
+        Check.True(UiBehavior.StartupMuteRequest(0, Array.Empty<string>()) == null);
+        Check.True(UiBehavior.StartupMuteRequest(2, new[] { "--show", UpdateManager.KeepMicStateFlag }) == null, "an update must not unmute a user in a call");
+    }
+
+    private static void ControlsAreAccessible()
+    {
+        using var audio = TestAudio.WithoutMicrophone();
+        var window = new MainWindow(audio);
+        try
+        {
+            var controls = new System.Windows.Controls.Control?[]
+            {
+                window.btnStateToggle, window.btnAppMenu, window.btnTitleTheme, window.btnMin, window.btnCls, window.cbDevices, window.btnSettingsToggle,
+                window.btnMenuStartupState, window.btnMenuSyncAllMics, window.btnMenuLockMute, window.btnMenuCheckUpdates, window.btnMenuAbout,
+                window.cbEnableOsd, window.sliderOsdDuration, window.txtOsdDuration, window.cbSoundFeedback, window.sliderSoundVolume, window.txtSoundVolume,
+                window.cbStartup, window.cbStartMinimized, window.cbRunAsAdmin
+            };
+            foreach (var control in controls)
+            {
+                Check.True(control != null);
+                Check.True(!string.IsNullOrWhiteSpace(System.Windows.Automation.AutomationProperties.GetName(control!)), control!.Name + " needs a screen-reader name");
+                if (control is not System.Windows.Controls.TextBox && control.Style != null)
+                    Check.True(control.FocusVisualStyle != null, control.Name + " needs a keyboard focus outline");
+            }
+            Check.Equal("No microphone", System.Windows.Automation.AutomationProperties.GetName(window.btnStateToggle));
+        }
+        finally { window.Close(); }
+    }
+}

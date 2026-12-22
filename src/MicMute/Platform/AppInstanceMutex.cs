@@ -11,9 +11,13 @@ internal sealed class AppInstanceMutex : IDisposable
 
     public bool IsOwned => _mutex != null;
 
+    /// <summary>Returns null when another instance is running, including one this process may not open.</summary>
     public static AppInstanceMutex? TryAcquire(string name)
     {
-        Mutex mutex = new(initiallyOwned: true, name, out bool createdNew);
+        Mutex mutex;
+        bool createdNew;
+        try { mutex = new Mutex(initiallyOwned: true, name, out createdNew); }
+        catch (UnauthorizedAccessException) { return null; } // held by an administrator instance
         if (createdNew) return new AppInstanceMutex(mutex);
         mutex.Dispose();
         return null;

@@ -224,7 +224,7 @@ public partial class App : System.Windows.Application
 
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
-            if (e.Item == null) return;
+            if (e.Item == null || string.IsNullOrEmpty(e.Text)) return; // called again, without text, for an unused shortcut column
             bool lightMode = GetLightMode(e.ToolStrip);
             bool isQuit = string.Equals(e.Item.Text, "Quit", StringComparison.Ordinal);
             bool isQuitHover = isQuit && e.Item.Selected && e.Item.Enabled;
@@ -235,10 +235,9 @@ public partial class App : System.Windows.Application
                 : (lightMode ? Color.FromArgb(55, 65, 81) : Color.FromArgb(255, 255, 255));
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             e.Graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            e.Graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            e.Graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias; // true letter shapes, as in the windows
 
             Font font = e.TextFont ?? e.Item.Font;
-            int fontHeight = font?.Height ?? 15;
 
             // Render vector outline icon (coral-red slashed mic when muted)
             int iconX = 14;
@@ -252,32 +251,43 @@ public partial class App : System.Windows.Application
             // Render label and optional right-aligned shortcut hint
             int leftOnMenu = 38;
             int rightMargin = 14;
-            int y = (e.Item.Height - fontHeight) / 2;
             string mainText = e.Text ?? string.Empty;
-            int hintReserved = 0;
+            float hintReserved = 0;
 
-            if (font != null && e.Item.Tag is string hint && !string.IsNullOrEmpty(hint) && !string.Equals(hint, "None", StringComparison.Ordinal))
+            if (e.Item.Tag is string hint && !string.IsNullOrEmpty(hint) && !string.Equals(hint, "None", StringComparison.Ordinal))
             {
-                using Font hintFont = new Font(font.FontFamily, Math.Max(7.5f, font.Size - 1.2f), System.Drawing.FontStyle.Regular, GraphicsUnit.Point);
-                System.Drawing.Size mainSize = TextRenderer.MeasureText(e.Graphics, mainText, font, new System.Drawing.Size(int.MaxValue, fontHeight), TextFormatFlags.NoPadding);
-                System.Drawing.Size hintSize = TextRenderer.MeasureText(e.Graphics, hint, hintFont, new System.Drawing.Size(int.MaxValue, hintFont.Height), TextFormatFlags.NoPadding);
-                if (leftOnMenu + mainSize.Width + 8 + hintSize.Width <= e.Item.Width - rightMargin)
+                using Font hintFont = new Font(font.FontFamily, font.Size * 0.9f, font.Style, font.Unit);
+                float mainWidth = MeasureText(e.Graphics, mainText, font);
+                float hintWidth = MeasureText(e.Graphics, hint, hintFont);
+                if (leftOnMenu + mainWidth + 8 + hintWidth <= e.Item.Width - rightMargin)
                 {
-                    hintReserved = hintSize.Width + 8;
-                    int hintY = ((e.Item.Height - hintFont.Height) / 2) + 1;
-                    Rectangle hintRect = new Rectangle(leftOnMenu + mainSize.Width + 6, hintY, Math.Max(0, e.Item.Width - (leftOnMenu + mainSize.Width + 6) - rightMargin), hintFont.Height);
+                    hintReserved = hintWidth + 8;
                     Color hintColor = lightMode ? Color.FromArgb(148, 163, 184) : Color.FromArgb(136, 136, 146);
-                    TextRenderer.DrawText(e.Graphics, hint, hintFont, hintRect, hintColor,
-                        TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                    DrawText(e.Graphics, hint, hintFont, hintColor, e.Item.Width - rightMargin - hintWidth, hintWidth + 1, e.Item.Height);
                 }
             }
 
-            Rectangle textRect = new Rectangle(leftOnMenu, y, Math.Max(0, e.Item.Width - leftOnMenu - rightMargin - hintReserved), fontHeight);
-            if (font != null)
-            {
-                TextRenderer.DrawText(e.Graphics, mainText, font, textRect, textColor,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-            }
+            DrawText(e.Graphics, mainText, font, textColor, leftOnMenu, e.Item.Width - leftOnMenu - rightMargin - hintReserved, e.Item.Height);
+        }
+
+        private static readonly StringFormat MenuTextFormat = new StringFormat(StringFormat.GenericTypographic)
+        {
+            FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.MeasureTrailingSpaces,
+            Trimming = StringTrimming.EllipsisCharacter
+        };
+
+        internal static float MeasureText(Graphics g, string text, Font font) => g.MeasureString(text, font, 10_000, MenuTextFormat).Width;
+
+        /// <summary>Draws one line, vertically centered, with the letters standing exactly on a pixel row.</summary>
+        private static void DrawText(Graphics g, string text, Font font, Color color, float x, float width, int itemHeight)
+        {
+            System.Drawing.FontFamily family = font.FontFamily;
+            float unit = font.Size / family.GetEmHeight(font.Style);
+            float ascent = family.GetCellAscent(font.Style) * unit;
+            float height = ascent + family.GetCellDescent(font.Style) * unit;
+            float top = MathF.Round((itemHeight - height) / 2f + ascent) - ascent;
+            using var brush = new SolidBrush(color);
+            g.DrawString(text, font, brush, new RectangleF(x, top, Math.Max(0, width), height + 2), MenuTextFormat);
         }
 
         private static void RenderMenuIcon(Graphics g, string? text, int iconX, int iconY, Color color, Color bgColor)
@@ -394,7 +404,8 @@ public partial class App : System.Windows.Application
 
     private static bool _frameRateMetadataOverridden;
     private static AppInstanceMutex? _mutex;
-    private const string MutexName = "Global\\MicMuteAppMutex_7FA5D9E0-9E11-40EA-B368-C8E649F56A49";
+    // One instance per signed-in user, so two people sharing a PC can each run MicMute.
+    private const string MutexName = "Local\\MicMuteAppMutex_7FA5D9E0-9E11-40EA-B368-C8E649F56A49";
     private NotifyIcon? _notifyIcon;
     private ToolStripMenuItem? _trayMuteMenuItem;
     private Font? _trayMenuFont;
@@ -412,6 +423,7 @@ public partial class App : System.Windows.Application
     private Icon? _trayIconActiveLight;
     private IntPtr _hIconActiveLight = IntPtr.Zero;
     internal static string? UpdatedFromVersion { get; private set; }
+    internal static bool UpdateFailed { get; private set; }
 
     [STAThread]
     public static void Main(string[] args)
@@ -438,6 +450,7 @@ public partial class App : System.Windows.Application
         {
             UpdatedFromVersion = updatedFrom;
         }
+        UpdateFailed = UiBehavior.HasArgument(args, UpdateManager.UpdateFailedFlag);
 
         if (UiBehavior.TryGetParentProcessId(args, out int parentId))
         {
@@ -459,42 +472,41 @@ public partial class App : System.Windows.Application
         System.Windows.Forms.Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         System.Windows.Forms.Application.ThreadException += (s, ev) =>
         {
-            DiagnosticLogger.LogError("WinForms ThreadException", ev.Exception);
-            try
-            {
-                string p = SettingsManager.GetDataFolderPath();
-                Directory.CreateDirectory(p);
-                File.WriteAllText(Path.Combine(p, "winforms_error.txt"), ev.Exception?.ToString() ?? "Unknown WinForms exception");
-            }
-            catch { }
+            DiagnosticLogger.LogError("Unhandled tray menu error", ev.Exception);
         };
 
         AppDomain.CurrentDomain.UnhandledException += (s, ev) =>
         {
-            try
-            {
-                string p = SettingsManager.GetDataFolderPath();
-                Directory.CreateDirectory(p);
-                File.WriteAllText(Path.Combine(p, "crash_log.txt"), ev.ExceptionObject?.ToString() ?? "Unknown exception");
-            }
-            catch { }
+            DiagnosticLogger.LogError("Unhandled background error", ev.ExceptionObject as Exception);
         };
 
         try
         {
             App app = new App();
+            app.DispatcherUnhandledException += (s, ev) => ev.Handled = app.TryRecover(ev.Exception);
             app.Run();
         }
         catch (Exception ex)
         {
-            try
-            {
-                string p = SettingsManager.GetDataFolderPath();
-                Directory.CreateDirectory(p);
-                File.WriteAllText(Path.Combine(p, "crash_log.txt"), ex.ToString());
-            }
-            catch { }
+            DiagnosticLogger.LogError("MicMute stopped because of an error", ex);
+            string log = Path.Combine(SettingsManager.GetDataFolderPath(), DiagnosticLogger.ErrorFileName);
+            System.Windows.MessageBox.Show($"MicMute stopped because of an error:\n{ex.Message}\n\nDetails: {log}", "MicMute");
         }
+    }
+
+    private readonly ErrorBudget _errorBudget = new(maximum: 5, window: TimeSpan.FromMinutes(1));
+
+    /// <summary>
+    /// One failed click or animation must not take the mute shortcut down with it. Errors that keep coming
+    /// still stop the app, with a message, instead of leaving it half working.
+    /// </summary>
+    private bool TryRecover(Exception exception)
+    {
+        DiagnosticLogger.LogError("Unhandled UI error", exception);
+        if (_mainWindow == null || !_errorBudget.TrySpend(Environment.TickCount64)) return false;
+        try { _mainWindow.ShowTemporaryStatus("Something failed, but MicMute is still running. Details are in " + DiagnosticLogger.ErrorFileName + "."); }
+        catch { return false; }
+        return true;
     }
 
     private const int HWND_BROADCAST = 0xFFFF;
@@ -638,8 +650,11 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        // Automatic High Refresh Rate Detection (matched to native display refresh up to 240 FPS
-        // to eliminate beat-frequency judder on 144Hz/165Hz/240Hz panels)
+        // Draw the small windows on the CPU. With the graphics card, WPF loads the full display driver into the
+        // app (about 100 MB while hidden) and copies every frame back anyway, because the windows are transparent.
+        System.Windows.Media.RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+
+        // Match animations to the screen, at an even fraction of its refresh rate (see UiMotion.ChooseFrameRate).
         try
         {
             int refreshRate = 60;
@@ -647,7 +662,7 @@ public partial class App : System.Windows.Application
             devMode.dmSize = (short)Marshal.SizeOf(devMode);
             if (EnumDisplaySettings(null, -1, ref devMode) && devMode.dmDisplayFrequency > 30)
             {
-                refreshRate = Math.Clamp(devMode.dmDisplayFrequency, 60, 240);
+                refreshRate = UiMotion.ChooseFrameRate(devMode.dmDisplayFrequency);
             }
             if (!_frameRateMetadataOverridden)
             {
@@ -655,7 +670,7 @@ public partial class App : System.Windows.Application
                 _frameRateMetadataOverridden = true;
                 if (DiagnosticLogger.IsEnabled)
                 {
-                    DiagnosticLogger.LogInfo($"Display refresh rate set to: {refreshRate} FPS");
+                    DiagnosticLogger.LogInfo($"Animations run at {refreshRate} fps (screen: {devMode.dmDisplayFrequency} Hz)");
                 }
             }
         }
@@ -678,7 +693,9 @@ public partial class App : System.Windows.Application
         {
             _mutex.Dispose();
             _mutex = null;
-            if (AdminManager.RestartAsAdmin(showWindow: !UiBehavior.ShouldStartMinimized(appSettings.StartMinimized, e.Args)))
+            if (AdminManager.RestartAsAdmin(
+                showWindow: !UiBehavior.ShouldStartMinimized(appSettings.StartMinimized, e.Args),
+                keepMicState: UiBehavior.HasArgument(e.Args, UpdateManager.KeepMicStateFlag)))
             {
                 Environment.Exit(0);
                 return;
@@ -701,13 +718,9 @@ public partial class App : System.Windows.Application
         };
         _audioController.MuteStateChanged += AudioController_MuteStateChanged;
         _audioController.SetTargetDevice(appSettings.SelectedDeviceId);
-        if (appSettings.StartupMuteMode == 1)
+        if (UiBehavior.StartupMuteRequest(appSettings.StartupMuteMode, e.Args) is bool startMuted)
         {
-            _audioController.SetMute(true, showOsd: false);
-        }
-        else if (appSettings.StartupMuteMode == 2)
-        {
-            _audioController.SetMute(false, showOsd: false);
+            _audioController.SetMute(startMuted, showOsd: false);
         }
         InitializeTrayIcon();
 
@@ -719,9 +732,10 @@ public partial class App : System.Windows.Application
 
         _mainWindow = new MainWindow(_audioController);
         _mainWindow.TaskbarCreated += MainWindow_TaskbarCreated;
+        _mainWindow.UpdateFound += MainWindow_UpdateFound;
         if (!UiBehavior.ShouldStartMinimized(appSettings.StartMinimized, e.Args))
         {
-            _mainWindow.Show();
+            WindowFade.Present(_mainWindow);
             _mainWindow.WindowState = WindowState.Normal;
             _mainWindow.Activate();
             _mainWindow.Focus();
@@ -737,6 +751,39 @@ public partial class App : System.Windows.Application
             _mainWindow.Visibility = Visibility.Hidden;
         }
         _mainWindow.Closing += MainWindow_Closing;
+        _mainWindow.IsVisibleChanged += (_, _) => ScheduleMemoryRelease();
+        ScheduleMemoryRelease();
+    }
+
+    private DispatcherTimer? _memoryReleaseTimer;
+
+    /// <summary>
+    /// Building the windows leaves about 15 MB of garbage that .NET would keep, because an idle app never
+    /// triggers a collection. Hand it back to Windows once the app has settled in the tray.
+    /// </summary>
+    private void ScheduleMemoryRelease()
+    {
+        _memoryReleaseTimer?.Stop();
+        if (_mainWindow == null || _mainWindow.IsVisible) return;
+        _memoryReleaseTimer ??= new DispatcherTimer(TimeSpan.FromSeconds(8), DispatcherPriority.ApplicationIdle, (_, _) =>
+        {
+            _memoryReleaseTimer!.Stop();
+            if (_mainWindow?.IsVisible == false)
+            {
+                System.Threading.Tasks.Task.Run(() => GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true));
+            }
+        }, Dispatcher);
+        _memoryReleaseTimer.Start();
+    }
+
+    private string? _announcedUpdate;
+
+    /// <summary>Updates are never installed on their own, so tell a user who only sees the tray icon.</summary>
+    private void MainWindow_UpdateFound(object? sender, string version)
+    {
+        if (_notifyIcon == null || _mainWindow?.IsVisible != false || _announcedUpdate == version) return;
+        _announcedUpdate = version;
+        _notifyIcon.ShowBalloonTip(10_000, $"MicMute v{version} is available", "Click to see the update. Nothing is installed until you agree.", ToolTipIcon.Info);
     }
 
     private void MainWindow_TaskbarCreated(object? sender, EventArgs e)
@@ -756,6 +803,11 @@ public partial class App : System.Windows.Application
             Text = "Mic Mute",
             Visible = true
         };
+        _notifyIcon.BalloonTipClicked += (_, _) =>
+        {
+            ShowWindow();
+            _mainWindow?.OfferPendingUpdate();
+        };
         _notifyIcon.MouseClick += (_, e) =>
         {
             if (e.Button == System.Windows.Forms.MouseButtons.Left)
@@ -766,27 +818,11 @@ public partial class App : System.Windows.Application
         LiquidGlassContextMenu contextMenuStrip = new LiquidGlassContextMenu();
         contextMenuStrip.Renderer = new LiquidGlassMenuRenderer(contextMenuStrip);
         _trayMenuFont?.Dispose();
-        _trayMenuFont = null;
-        try
-        {
-            _trayMenuFont = new Font("Segoe UI Variable Text", 9f, System.Drawing.FontStyle.Bold, GraphicsUnit.Point);
-        }
-        catch
-        {
-            try
-            {
-                _trayMenuFont = new Font("Segoe UI", 9f, System.Drawing.FontStyle.Bold, GraphicsUnit.Point);
-            }
-            catch
-            {
-                _trayMenuFont = new Font("Arial", 9f, System.Drawing.FontStyle.Bold, GraphicsUnit.Point);
-            }
-        }
+        _trayMenuFont = AppFont.CreateTrayFont(AppFont.Normal * contextMenuStrip.DeviceDpi / 96.0);
         contextMenuStrip.Font = _trayMenuFont;
 
         ToolStripMenuItem value = new ToolStripMenuItem("Mute Mic", null, delegate
         {
-            _mainWindow?.ClearHoldToggleState();
             _audioController?.ToggleMute();
         })
         {
@@ -1066,6 +1102,7 @@ public partial class App : System.Windows.Application
             }
             else
             {
+                _mainWindow.CancelMinimize();
                 _mainWindow.Activate();
                 _mainWindow.Focus();
                 var handle = new WindowInteropHelper(_mainWindow).Handle;
@@ -1080,11 +1117,12 @@ public partial class App : System.Windows.Application
     private void MainWindow_Closing(object? sender, CancelEventArgs e)
     {
         e.Cancel = true;
-        _mainWindow?.Hide();
+        _mainWindow?.HideToTray();
     }
 
     private void Teardown()
     {
+        _memoryReleaseTimer?.Stop();
         try { SettingsManager.Flush(); }
         catch (Exception ex) { DiagnosticLogger.LogError("SettingsManager.Flush failed during teardown", ex); }
 
@@ -1115,6 +1153,7 @@ public partial class App : System.Windows.Application
             if (_mainWindow != null)
             {
                 _mainWindow.TaskbarCreated -= MainWindow_TaskbarCreated;
+                _mainWindow.UpdateFound -= MainWindow_UpdateFound;
                 _mainWindow.Closing -= MainWindow_Closing;
                 _mainWindow.Close();
                 _mainWindow = null;

@@ -25,6 +25,7 @@ public static class SettingsManager
     }
 
     public static AppSettings Load() => _store.Load();
+    public static string? TakeLoadWarning() => _store.TakeLoadWarning();
     public static void Save(AppSettings settings) => _store.Save(settings);
     public static void Flush() => _store.Flush();
     public static void Dispose() => _store.Dispose();

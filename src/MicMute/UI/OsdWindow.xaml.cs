@@ -18,8 +18,6 @@ public partial class OsdWindow : Window
     private static OsdWindow? _instance;
     private static CancellationTokenSource? _cts;
     private static int _activeSequenceId;
-    private static readonly System.Text.RegularExpressions.Regex XClassRegex =
-        new(@"\s+x:Class=""[^""]+""", System.Text.RegularExpressions.RegexOptions.Compiled);
 
     private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
     private const uint SWP_NOSIZE = 0x0001;
@@ -46,9 +44,10 @@ public partial class OsdWindow : Window
         public int Bottom;
     }
 
+    internal Grid panelHost = null!;
+    internal Border panelShadow = null!;
     internal Border borderPanel = null!;
     internal ScaleTransform? panelScaleTransform;
-    internal TranslateTransform? panelTranslateTransform;
     internal Grid pathActive = null!;
     internal Grid pathMuted = null!;
     internal TextBlock tbStatus = null!;
@@ -57,6 +56,10 @@ public partial class OsdWindow : Window
     internal System.Windows.Shapes.Path mutedGlyph = null!;
     internal System.Windows.Shapes.Line muteSlash = null!;
     internal System.Windows.Shapes.Line? muteSlashBg;
+    // Own, changeable brushes, so the colors can fade when the state changes on screen.
+    private readonly SolidColorBrush _textBrush = new(Colors.White);
+    private readonly SolidColorBrush _borderBrush = new(Colors.White);
+    private readonly SolidColorBrush _backgroundBrush = new(BrushDarkActiveBackground.Color);
     private bool _contentLoaded;
     private bool _lightMode;
     private bool _isMuted;
@@ -64,10 +67,6 @@ public partial class OsdWindow : Window
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool BringWindowToTop(IntPtr hWnd);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr GetForegroundWindow();
@@ -123,7 +122,7 @@ public partial class OsdWindow : Window
                 using (StreamReader sr = new StreamReader(stream))
                 {
                     string xaml = sr.ReadToEnd();
-                    xaml = XClassRegex.Replace(xaml, "");
+                    xaml = System.Text.RegularExpressions.Regex.Replace(xaml, @"\s+x:Class=""[^""]+""", "");
                     root = (Window)XamlReader.Parse(xaml);
 
                     this.Resources = root.Resources;
@@ -143,12 +142,12 @@ public partial class OsdWindow : Window
                     TextOptions.SetTextFormattingMode(this, TextOptions.GetTextFormattingMode(root));
                     TextOptions.SetTextRenderingMode(this, TextOptions.GetTextRenderingMode(root));
                     TextOptions.SetTextHintingMode(this, TextOptions.GetTextHintingMode(root));
-                    RenderOptions.SetClearTypeHint(this, RenderOptions.GetClearTypeHint(root));
                     RenderOptions.SetEdgeMode(this, RenderOptions.GetEdgeMode(root));
 
+                    panelHost = (Grid)root.FindName("panelHost");
+                    panelShadow = (Border)root.FindName("panelShadow");
                     borderPanel = (Border)root.FindName("borderPanel");
                     panelScaleTransform = root.FindName("panelScaleTransform") as ScaleTransform;
-                    panelTranslateTransform = root.FindName("panelTranslateTransform") as TranslateTransform;
                     pathActive = (Grid)root.FindName("pathActive");
                     pathMuted = (Grid)root.FindName("pathMuted");
                     tbStatus = (TextBlock)root.FindName("tbStatus");
@@ -158,8 +157,11 @@ public partial class OsdWindow : Window
                     muteSlashBg = root.FindName("muteSlashBg") as System.Windows.Shapes.Line;
                     if (borderPanel != null)
                     {
-                        osdShadow = borderPanel.Effect as DropShadowEffect;
-                        UiMotion.EnablePersistentCache(borderPanel, this);
+                        osdShadow = panelShadow.Effect as DropShadowEffect;
+                        borderPanel.BorderBrush = _borderBrush;
+                        borderPanel.Background = _backgroundBrush;
+                        tbStatus.Foreground = _textBrush;
+                        UiMotion.EnableCache(panelHost, this);
                     }
 
                     var content = root.Content;
@@ -175,7 +177,7 @@ public partial class OsdWindow : Window
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
     {
         base.OnDpiChanged(oldDpi, newDpi);
-        UiMotion.EnablePersistentCache(borderPanel, this);
+        UiMotion.EnableCache(panelHost, this);
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -198,9 +200,8 @@ public partial class OsdWindow : Window
             _hwndSource.RemoveHook(WndProc);
             _hwndSource = null;
         }
-        BeginAnimation(OpacityProperty, null);
         ResetOverlayAnimations();
-        UiMotion.ClearTransientCache(borderPanel);
+        UiMotion.ClearCache(panelHost);
         if (ReferenceEquals(_instance, this))
         {
             _instance = null;
@@ -232,7 +233,7 @@ public partial class OsdWindow : Window
             {
                 _instance = new OsdWindow();
                 new WindowInteropHelper(_instance).EnsureHandle();
-                UiMotion.EnablePersistentCache(_instance.borderPanel, _instance);
+                UiMotion.EnableCache(_instance.panelHost, _instance);
                 _instance.Opacity = 0;
                 _instance.Show();
                 _instance.UpdateLayout();
@@ -269,82 +270,33 @@ public partial class OsdWindow : Window
             _instance = new OsdWindow();
         }
 
-        bool wasVisible = _instance.IsVisible && _instance.Opacity > 0.05 && (_instance.borderPanel?.Opacity ?? 1.0) > 0.05;
-        bool wasMuted = _instance._isMuted;
-        double livePanelOpacity = _instance.borderPanel?.Opacity ?? 1.0;
-
-        // Cancel any pending window opacity animation and restore full window visibility immediately
-        _instance.BeginAnimation(OpacityProperty, null);
+        // While the last popup is still visible, even fading out, the new state grows out of it.
+        bool onScreen = _instance.IsVisible && _instance.Opacity > 0.05 && _instance.panelHost.Opacity > 0.05;
         _instance.Opacity = 0.96;
 
         AppSettings settings = SettingsManager.Load();
         _instance.ApplyThemeCore(settings.LightMode, refreshState: false);
-        _instance.UpdateState(isMuted);
-        UiMotion.EnablePersistentCache(_instance.borderPanel, _instance);
-
-        // Lock translation strictly at center (0, 0) so the OSD never slides from below
-        if (_instance.panelTranslateTransform != null)
+        _instance.UpdateState(isMuted, animate: onScreen);
+        UiMotion.EnableCache(_instance.panelHost, _instance);
+        if (!onScreen)
         {
-            _instance.panelTranslateTransform.BeginAnimation(TranslateTransform.XProperty, null);
-            _instance.panelTranslateTransform.BeginAnimation(TranslateTransform.YProperty, null);
-            _instance.panelTranslateTransform.X = 0.0;
-            _instance.panelTranslateTransform.Y = 0.0;
-        }
-
-        if (!wasVisible)
-        {
-            if (_instance.borderPanel != null)
-            {
-                _instance.borderPanel.BeginAnimation(UIElement.OpacityProperty, null);
-                _instance.borderPanel.Opacity = 0.0;
-            }
-            if (_instance.panelScaleTransform != null)
-            {
-                _instance.panelScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-                _instance.panelScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                _instance.panelScaleTransform.ScaleX = 0.86;
-                _instance.panelScaleTransform.ScaleY = 0.86;
-            }
-        }
-        else if (_instance.borderPanel != null)
-        {
-            if (livePanelOpacity < 0.98)
-            {
-                DoubleAnimation restoreFade = new DoubleAnimation(livePanelOpacity, 1.0, UiMotion.Exit)
-                {
-                    EasingFunction = UiMotion.Decelerate
-                };
-                _instance.borderPanel.BeginAnimation(UIElement.OpacityProperty, restoreFade);
-            }
-            else
-            {
-                _instance.SnapPanelOpacity();
-            }
+            UiMotion.Stop(_instance.panelHost, UIElement.OpacityProperty, 0.0);
+            UiMotion.Stop(_instance.panelScaleTransform, ScaleTransform.ScaleXProperty, EntranceScale);
+            UiMotion.Stop(_instance.panelScaleTransform, ScaleTransform.ScaleYProperty, EntranceScale);
         }
 
         IntPtr handle = new WindowInteropHelper(_instance).EnsureHandle();
 
         bool wasWindowVisible = _instance.IsVisible;
-        _instance.PositionOnActiveScreenCore(handle, settings.OsdPosition, showNative: wasWindowVisible);
+        _instance.PositionOnActiveScreen(handle, settings.OsdPosition, showNative: wasWindowVisible);
 
         if (!wasWindowVisible)
         {
-            _instance.Show();
+            WindowFade.Present(_instance);
             SetWindowPos(handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
         }
 
-        if (!wasVisible)
-        {
-            _instance.AnimatePanelEntrance(sequenceId, deferClockStart: !wasWindowVisible);
-        }
-        else if (wasMuted != isMuted || livePanelOpacity < 0.98)
-        {
-            _instance.AnimatePanelPulse();
-        }
-        else if (_instance.panelScaleTransform != null && Math.Abs(_instance.panelScaleTransform.ScaleX - 1.0) > 0.002)
-        {
-            _instance.AnimatePanelScale(_instance.panelScaleTransform.ScaleX, 1.0, 140, UiMotion.Decelerate);
-        }
+        _instance.AnimatePanelEntrance(sequenceId, deferClockStart: !wasWindowVisible);
 
         double safeDuration = double.IsFinite(durationSeconds)
             ? Math.Clamp(durationSeconds, UiBehavior.MinimumOsdDuration, UiBehavior.MaximumOsdDuration)
@@ -377,7 +329,6 @@ public partial class OsdWindow : Window
             }
             if (_instance != null)
             {
-                _instance.BeginAnimation(OpacityProperty, null);
                 _instance.ResetOverlayAnimations();
                 _instance.Opacity = 0.0;
                 _instance.Hide();
@@ -416,10 +367,7 @@ public partial class OsdWindow : Window
         }
     }
 
-    private void PositionOnActiveScreen(IntPtr handle)
-        => PositionOnActiveScreenCore(handle, SettingsManager.Load().OsdPosition, showNative: IsVisible);
-
-    private void PositionOnActiveScreenCore(IntPtr handle, string? osdPosition, bool showNative = true)
+    private void PositionOnActiveScreen(IntPtr handle, string? osdPosition, bool showNative)
     {
         uint showFlag = showNative ? SWP_SHOWWINDOW : 0u;
         try
@@ -483,6 +431,9 @@ public partial class OsdWindow : Window
         }
     }
 
+    private const double EntranceScale = 0.90;
+    private const double ExitScale = 0.95;
+
     private static readonly Color ColorMutedText = Color.FromRgb(0xF8, 0x71, 0x71); // Clean standard coral red (#F87171)
     private static readonly Color ColorMutedBorder = Color.FromRgb(0xF8, 0x71, 0x71);
     private static readonly Color ColorMutedGlow = Color.FromRgb(0xEF, 0x44, 0x44);
@@ -501,7 +452,6 @@ public partial class OsdWindow : Window
     private static readonly SolidColorBrush BrushLightMutedBackground = CreateFrozenBrush(Color.FromRgb(0xFF, 0xFF, 0xFF));
     private static readonly SolidColorBrush BrushLightMutedBorder = CreateFrozenBrush(Color.FromRgb(0xDC, 0x26, 0x26));
     private static readonly SolidColorBrush BrushLightMutedText = CreateFrozenBrush(Color.FromRgb(0xDC, 0x26, 0x26));
-    private static readonly SolidColorBrush BrushLightMuted = BrushLightMutedText;
     private static readonly SolidColorBrush BrushDarkSlashMask = CreateFrozenBrush(Color.FromArgb(0x90, 0x00, 0x00, 0x00));
     private static readonly SolidColorBrush BrushLightSlashMask = CreateFrozenBrush(Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF));
 
@@ -545,133 +495,58 @@ public partial class OsdWindow : Window
     {
         void StartEntranceClocks()
         {
-            if (sequenceId != _activeSequenceId || !IsVisible)
-            {
-                return;
-            }
-            if (borderPanel != null)
-            {
-                borderPanel.BeginAnimation(UIElement.OpacityProperty, null);
-                DoubleAnimation fadeIn = new DoubleAnimation(0.0, 1.0, UiMotion.Fast)
-                {
-                    EasingFunction = UiMotion.Decelerate
-                };
-                borderPanel.BeginAnimation(UIElement.OpacityProperty, fadeIn);
-            }
-            // Clean smooth decelerate expansion directly from center (0.5, 0.5) with zero overshoot or vertical offset
-            AnimatePanelScale(0.86, 1.0, UiMotion.OsdEnter.TimeSpan.TotalMilliseconds, UiMotion.Decelerate);
+            if (sequenceId != _activeSequenceId || !IsVisible) return;
+            UiMotion.To(panelHost, UIElement.OpacityProperty, 1.0, UiMotion.Normal);
+            ScalePanel(1.0, UiMotion.Normal);
         }
 
-        if (deferClockStart)
-        {
-            // Allow the newly shown layered HWND + DropShadowEffect BitmapCache refresh to complete while Opacity == 0
-            // before stamping t=0 on the entrance clocks so Frame 0 never stutters over GPU-heavy games.
-            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(StartEntranceClocks));
-        }
-        else
-        {
-            StartEntranceClocks();
-        }
+        // Let the newly shown window draw its first, still invisible frame before anything moves.
+        if (deferClockStart) Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(StartEntranceClocks));
+        else StartEntranceClocks();
     }
 
-    private void AnimatePanelPulse()
+    private void ScalePanel(double scale, Duration duration, bool leaving = false)
     {
-        if (panelScaleTransform == null) return;
-        double startScale = Math.Clamp(panelScaleTransform.ScaleX, 0.86, 1.04);
-
-        var pulseX = new DoubleAnimationUsingKeyFrames();
-        pulseX.KeyFrames.Add(new SplineDoubleKeyFrame(startScale, KeyTime.FromTimeSpan(TimeSpan.Zero), new KeySpline(0.22, 1.0, 0.36, 1.0)));
-        pulseX.KeyFrames.Add(new SplineDoubleKeyFrame(0.95, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(45)), new KeySpline(0.22, 1.0, 0.36, 1.0)));
-        pulseX.KeyFrames.Add(new SplineDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(155)), new KeySpline(0.22, 1.0, 0.36, 1.0)));
-
-        var pulseY = new DoubleAnimationUsingKeyFrames();
-        pulseY.KeyFrames.Add(new SplineDoubleKeyFrame(startScale, KeyTime.FromTimeSpan(TimeSpan.Zero), new KeySpline(0.22, 1.0, 0.36, 1.0)));
-        pulseY.KeyFrames.Add(new SplineDoubleKeyFrame(0.95, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(45)), new KeySpline(0.22, 1.0, 0.36, 1.0)));
-        pulseY.KeyFrames.Add(new SplineDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(155)), new KeySpline(0.22, 1.0, 0.36, 1.0)));
-
-        panelScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, pulseX);
-        panelScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, pulseY);
-    }
-
-    private void SnapPanelOpacity()
-    {
-        if (borderPanel != null)
-        {
-            borderPanel.BeginAnimation(UIElement.OpacityProperty, null);
-            borderPanel.Opacity = 1.0;
-        }
-    }
-
-    private void AnimatePanelScale(double fromScale, double toScale, double durationMs, IEasingFunction easing, Action? onCompleted = null)
-    {
-        if (panelScaleTransform == null)
-        {
-            onCompleted?.Invoke();
-            return;
-        }
-        panelScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-        panelScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-
-        Duration duration = TimeSpan.FromMilliseconds(durationMs);
-        DoubleAnimation animX = new DoubleAnimation(fromScale, toScale, duration) { EasingFunction = easing };
-        DoubleAnimation animY = new DoubleAnimation(fromScale, toScale, duration) { EasingFunction = easing };
-        if (onCompleted != null)
-        {
-            animX.Completed += (_, _) => onCompleted();
-        }
-        panelScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, animX);
-        panelScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, animY);
+        UiMotion.To(panelScaleTransform, ScaleTransform.ScaleXProperty, scale, duration, leaving: leaving);
+        UiMotion.To(panelScaleTransform, ScaleTransform.ScaleYProperty, scale, duration, leaving: leaving);
     }
 
     private void ResetOverlayAnimations()
     {
-        SnapPanelOpacity();
-        if (panelScaleTransform != null)
-        {
-            panelScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-            panelScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-            panelScaleTransform.ScaleX = 1.0;
-            panelScaleTransform.ScaleY = 1.0;
-        }
-        if (panelTranslateTransform != null)
-        {
-            panelTranslateTransform.BeginAnimation(TranslateTransform.XProperty, null);
-            panelTranslateTransform.BeginAnimation(TranslateTransform.YProperty, null);
-            panelTranslateTransform.X = 0.0;
-            panelTranslateTransform.Y = 0.0;
-        }
+        UiMotion.Stop(panelHost, UIElement.OpacityProperty, 1.0);
+        UiMotion.Stop(panelScaleTransform, ScaleTransform.ScaleXProperty, 1.0);
+        UiMotion.Stop(panelScaleTransform, ScaleTransform.ScaleYProperty, 1.0);
     }
 
-    private void UpdateState(bool isMuted)
+    /// <summary>
+    /// Shows the state. When the popup is already on screen the colors fade and the slash is drawn or
+    /// retracted; a popup that just appears shows its final state from the first frame.
+    /// </summary>
+    private void UpdateState(bool isMuted, bool animate = false)
     {
         _isMuted = isMuted;
-        if (isMuted)
+        tbStatus.Text = isMuted ? "MUTED" : "ACTIVE";
+        Color text = (isMuted ? (_lightMode ? BrushLightMutedText : BrushMutedText) : (_lightMode ? BrushLightActiveText : BrushActiveText)).Color;
+        Color border = (isMuted ? (_lightMode ? BrushLightMutedBorder : BrushMutedBorder) : (_lightMode ? BrushLightActiveBorder : BrushActiveBorder)).Color;
+        Color background = (isMuted
+            ? (_lightMode ? BrushLightMutedBackground : BrushDarkMutedBackground)
+            : (_lightMode ? BrushLightActiveBackground : BrushDarkActiveBackground)).Color;
+        UiMotion.To(_textBrush, text, UiMotion.Normal, animate);
+        UiMotion.To(_borderBrush, border, UiMotion.Normal, animate);
+        UiMotion.To(_backgroundBrush, background, UiMotion.Normal, animate);
+        UiMotion.To(pathActive, UIElement.OpacityProperty, isMuted ? 0.0 : 1.0, UiMotion.Normal, animate);
+        UiMotion.To(pathMuted, UIElement.OpacityProperty, isMuted ? 1.0 : 0.0, UiMotion.Normal, animate);
+        Motion.DrawLine(muteSlash, isMuted ? 1.0 : 0.0, animate);
+        if (muteSlashBg != null) Motion.DrawLine(muteSlashBg, isMuted ? 1.0 : 0.0, animate);
+        if (osdShadow != null)
         {
-            pathMuted.Visibility = Visibility.Visible;
-            pathActive.Visibility = Visibility.Collapsed;
-            tbStatus.Text = "MUTED";
-            tbStatus.Foreground = _lightMode ? BrushLightMutedText : BrushMutedText;
-            borderPanel.BorderBrush = _lightMode ? BrushLightMutedBorder : BrushMutedBorder;
-            borderPanel.Background = _lightMode ? BrushLightMutedBackground : BrushDarkMutedBackground;
-            if (osdShadow != null)
-            {
-                osdShadow.Color = _lightMode ? BrushLightMutedBorder.Color : ColorMutedGlow;
-                osdShadow.Opacity = _lightMode ? 0.40 : 0.65;
-            }
-        }
-        else
-        {
-            pathActive.Visibility = Visibility.Visible;
-            pathMuted.Visibility = Visibility.Collapsed;
-            tbStatus.Text = "ACTIVE";
-            tbStatus.Foreground = _lightMode ? BrushLightActiveText : BrushActiveText;
-            borderPanel.BorderBrush = _lightMode ? BrushLightActiveBorder : BrushActiveBorder;
-            borderPanel.Background = _lightMode ? BrushLightActiveBackground : BrushDarkActiveBackground;
-            if (osdShadow != null)
-            {
-                osdShadow.Color = Color.FromRgb(0x00, 0x00, 0x00);
-                osdShadow.Opacity = _lightMode ? 0.25 : 0.45;
-            }
+            // Changed at once: the glow has to be blurred again for every color in between. Its disc is hidden
+            // behind the panel and only takes its color so that no edge shines through.
+            panelShadow.Background = isMuted
+                ? (_lightMode ? BrushLightMutedBackground : BrushDarkMutedBackground)
+                : (_lightMode ? BrushLightActiveBackground : BrushDarkActiveBackground);
+            osdShadow.Color = isMuted ? (_lightMode ? BrushLightMutedBorder.Color : ColorMutedGlow) : Colors.Black;
+            osdShadow.Opacity = isMuted ? (_lightMode ? 0.40 : 0.65) : (_lightMode ? 0.25 : 0.45);
         }
     }
 
@@ -713,37 +588,14 @@ public partial class OsdWindow : Window
                 return;
             }
 
-            double currentPanelOpacity = borderPanel?.Opacity ?? 1.0;
-            DoubleAnimation fadeOut = new DoubleAnimation(currentPanelOpacity, 0.0, UiMotion.OsdExit)
+            ScalePanel(ExitScale, UiMotion.Quick, leaving: true);
+            UiMotion.To(panelHost, UIElement.OpacityProperty, 0.0, UiMotion.Quick, leaving: true, finished: () =>
             {
-                EasingFunction = UiMotion.Accelerate
-            };
-            fadeOut.Completed += delegate
-            {
-                if (sequenceId == _activeSequenceId)
-                {
-                    BeginAnimation(OpacityProperty, null);
-                    ResetOverlayAnimations();
-                    this.Opacity = 0.0;
-                    Hide();
-                }
-            };
-            AnimatePanelScale(panelScaleTransform?.ScaleX ?? 1.0, 0.90, UiMotion.OsdExit.TimeSpan.TotalMilliseconds, UiMotion.Accelerate);
-            if (panelTranslateTransform != null)
-            {
-                panelTranslateTransform.BeginAnimation(TranslateTransform.XProperty, null);
-                panelTranslateTransform.BeginAnimation(TranslateTransform.YProperty, null);
-                panelTranslateTransform.X = 0.0;
-                panelTranslateTransform.Y = 0.0;
-            }
-            if (borderPanel != null)
-            {
-                borderPanel.BeginAnimation(UIElement.OpacityProperty, fadeOut);
-            }
-            else
-            {
-                BeginAnimation(OpacityProperty, fadeOut);
-            }
+                if (sequenceId != _activeSequenceId) return;
+                this.Opacity = 0.0;
+                Hide();
+                ResetOverlayAnimations();
+            });
         }
         catch (OperationCanceledException)
         {

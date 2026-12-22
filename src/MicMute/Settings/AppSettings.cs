@@ -22,15 +22,11 @@ public sealed record AppSettings
 
     public bool LightMode { get; init; }
 
-    public string CustomDataPath { get; init; } = string.Empty;
-
-    public bool UsePortableMode { get; init; }
-
     public bool RunAsAdmin { get; init; }
 
     public bool PlaySoundFeedback { get; init; }
+    /// <summary>Percentage of the current Windows volume; 100 plays as loud as everything else.</summary>
     public int SoundVolume { get; init; } = 100;
-    public bool SoundVolumeCustomized { get; init; }
 
     public bool HoldKeyMode { get; init; }
     public bool SyncAllMicrophones { get; init; }

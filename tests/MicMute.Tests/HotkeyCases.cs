@@ -37,10 +37,6 @@ static class HotkeyCases
         });
         test("hotkeys: mouse button sentinels map to native virtual keys", () =>
         {
-            Check.True(HotkeyManager.IsMouseKey(HotkeyManager.MouseMiddleKey), "MouseMiddleKey sentinel");
-            Check.True(HotkeyManager.IsMouseKey(HotkeyManager.MouseXButton1Key), "MouseXButton1Key sentinel");
-            Check.True(HotkeyManager.IsMouseKey(HotkeyManager.MouseXButton2Key), "MouseXButton2Key sentinel");
-            Check.True(!HotkeyManager.IsMouseKey(Key.F1), "keyboard key is not mouse key");
             Check.Equal(0x04, HotkeyManager.ToVirtualKey(HotkeyManager.MouseMiddleKey));
             Check.Equal(0x05, HotkeyManager.ToVirtualKey(HotkeyManager.MouseXButton1Key));
             Check.Equal(0x06, HotkeyManager.ToVirtualKey(HotkeyManager.MouseXButton2Key));
@@ -169,6 +165,28 @@ static class HotkeyCases
             Check.True(!state.Observe(HotkeySource.RawInput, V, true, ModifierKeys.None, uint.MaxValue - 5), "old before-wrap duplicate");
             Check.True(state.Observe(HotkeySource.Hook, V, true, ModifierKeys.None, 5), "after wrap");
         });
+        test("hotkey change: nothing runs while the shortcut is idle, only while it is held", PollsOnlyWhileHeld);
+        test("low: a key swallowed by another program activates once however long it is held", SwallowedKeyActivatesOnce);
+        test("fix 9: the Windows key is recorded as part of the shortcut", () =>
+        {
+            Check.Equal(ModifierKeys.Windows, UiBehavior.WithWindowsKey(ModifierKeys.None, k => k == Key.LWin));
+            Check.Equal(ModifierKeys.Windows | ModifierKeys.Shift, UiBehavior.WithWindowsKey(ModifierKeys.Shift, k => k == Key.RWin));
+            Check.Equal(ModifierKeys.Control, UiBehavior.WithWindowsKey(ModifierKeys.Control, _ => false));
+            var state = new HotkeyState();
+            state.Register(0x4A, ModifierKeys.Windows, false, 0);
+            Check.True(!state.Observe(HotkeySource.Hook, 0x4A, true, ModifierKeys.None, 10), "plain J must not toggle a Win+J shortcut");
+            state.Observe(HotkeySource.Hook, 0x4A, false, ModifierKeys.None, 20);
+            Check.True(state.Observe(HotkeySource.Hook, 0x4A, true, ModifierKeys.Windows, 30));
+        });
+        test("low: input method and dead keys record the key that was pressed", () =>
+        {
+            Check.Equal(Key.K, UiBehavior.ResolvePressedKey(Key.ImeProcessed, Key.None, Key.K, Key.None));
+            Check.Equal(Key.OemQuotes, UiBehavior.ResolvePressedKey(Key.DeadCharProcessed, Key.None, Key.None, Key.OemQuotes));
+            Check.Equal(Key.F4, UiBehavior.ResolvePressedKey(Key.System, Key.F4, Key.None, Key.None));
+            Check.Equal(Key.Insert, UiBehavior.ResolvePressedKey(Key.Insert, Key.None, Key.None, Key.None));
+            foreach (Key placeholder in new[] { Key.ImeProcessed, Key.DeadCharProcessed, Key.System })
+                Check.Equal(0, HotkeyManager.ToVirtualKey(placeholder), "a placeholder must be refused as a shortcut");
+        });
         test("hotkeys: malformed raw input never reads stale keyboard bytes", RawPackets);
         test("hotkeys: generic modifier keys match required chord", () =>
         {
@@ -189,6 +207,7 @@ static class HotkeyCases
         {
             var state = Bound();
             Check.True(state.Observe(HotkeySource.Hook, V, true, ModifierKeys.None, 100), "hook down");
+            state.Observe(HotkeySource.RawInput, V, true, ModifierKeys.None, 100); // Windows saw the key too
             // Native up is dropped/missed. Poll never saw down (e.g. fast tap).
             // Poll runs after 50ms and sees key is physically up.
             state.Poll(V, false, ModifierKeys.None, 150);
@@ -256,6 +275,49 @@ static class HotkeyCases
                 Check.True(state.Observe(HotkeySource.Hook, dedicatedVk, true, ModifierKeys.Control, 130), "Ctrl+Insert triggers when Ctrl is held");
             }
         });
+    }
+
+    private static void SwallowedKeyActivatesOnce()
+    {
+        var state = Bound();
+        int fired = state.Observe(HotkeySource.Hook, V, true, ModifierKeys.None, 1000) ? 1 : 0;
+        int released = 0;
+        void Poll(uint time)
+        {
+            if (state.Poll(V, false, ModifierKeys.None, time)) fired++;
+            if (state.ConsumeRelease()) released++;
+        }
+        for (uint t = 1016; t < 2000; t += 16) Poll(t); // up to the longest repeat delay Windows offers
+        for (uint t = 2000; t < 3000; t += 33) { if (state.Observe(HotkeySource.Hook, V, true, ModifierKeys.None, t)) fired++; Poll(t + 16); }
+        Check.Equal(1, fired, "holding the key");
+        Check.Equal(0, released, "still held");
+        state.Observe(HotkeySource.Hook, V, false, ModifierKeys.None, 3010);
+        Check.True(state.ConsumeRelease(), "the real release still counts");
+        Check.True(!state.IsHeld);
+    }
+
+    private static void PollsOnlyWhileHeld()
+    {
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        using var window = new HwndSource(new HwndSourceParameters("MicMute idle regression") { ParentWindow = new IntPtr(-3), WindowStyle = 0, Width = 1, Height = 1 });
+        using var manager = new HotkeyManager(window.Handle);
+        var delay = typeof(HotkeyManager).GetMethod("NextPollDelay", flags)!;
+        var hook = typeof(HotkeyManager).GetField("_hookId", flags)!;
+        var state = (HotkeyState)typeof(HotkeyManager).GetField("_state", flags)!.GetValue(manager)!;
+        int Delay(int vk, bool mouse) => (int)delay.Invoke(manager, new object[] { vk, mouse })!;
+
+        Check.True(manager.Register(Key.F24, ModifierKeys.None));
+        Check.True((IntPtr)hook.GetValue(manager)! != IntPtr.Zero, "keyboard shortcuts use the hook");
+        Check.Equal(Timeout.Infinite, Delay(0x87, false), "an idle keyboard shortcut must sleep");
+        uint now = unchecked((uint)Environment.TickCount);
+        state.Observe(HotkeySource.Hook, 0x87, true, ModifierKeys.None, now + 50);
+        Check.Equal(16, Delay(0x87, false), "while held, a lost release must still be noticed");
+        state.Observe(HotkeySource.Hook, 0x87, false, ModifierKeys.None, now + 90);
+        Check.Equal(Timeout.Infinite, Delay(0x87, false), "and sleep again after the release");
+
+        Check.True(manager.Register(HotkeyManager.MouseXButton2Key, ModifierKeys.None));
+        Check.Equal(4, Delay(0x06, true), "mouse buttons still need the timer");
+        Check.True((IntPtr)hook.GetValue(manager)! == IntPtr.Zero, "a mouse shortcut must not keep a global keyboard hook");
     }
 
     private static HotkeyState Bound(ModifierKeys modifiers = ModifierKeys.None)

@@ -123,17 +123,6 @@ public static class UiBehavior
             : tooltip.Substring(0, NotifyIconTooltipMaximumLength);
     }
 
-    public static PixelRect CenterInPixels(PixelRect screenBounds, PixelSize windowSize)
-    {
-        int width = Math.Max(0, windowSize.Width);
-        int height = Math.Max(0, windowSize.Height);
-        return new PixelRect(
-            screenBounds.Left + (screenBounds.Width - width) / 2,
-            screenBounds.Top + (screenBounds.Height - height) / 2,
-            width,
-            height);
-    }
-
     /// <summary>Computes OSD pixel bounds for Center, Top, or Bottom placement.</summary>
     public static PixelRect CalculateOsdPositionInPixels(PixelRect screenBounds, PixelSize windowSize, string? osdPosition)
     {
@@ -154,6 +143,19 @@ public static class UiBehavior
 
         return new PixelRect(left, top, width, height);
     }
+
+    /// <summary>The key really pressed: WPF hides it behind a placeholder for Alt combinations, IMEs and dead keys.</summary>
+    public static Key ResolvePressedKey(Key key, Key systemKey, Key imeProcessedKey, Key deadCharProcessedKey) => key switch
+    {
+        Key.System => systemKey,
+        Key.ImeProcessed => imeProcessedKey,
+        Key.DeadCharProcessed => deadCharProcessedKey,
+        _ => key
+    };
+
+    /// <summary>The held modifiers including the Windows key, which WPF's Keyboard.Modifiers never reports.</summary>
+    public static ModifierKeys WithWindowsKey(ModifierKeys modifiers, Func<Key, bool> isDown) =>
+        isDown(Key.LWin) || isDown(Key.RWin) ? modifiers | ModifierKeys.Windows : modifiers;
 
     /// <summary>Formats a hotkey and modifiers using full or compact display labels.</summary>
     public static string FormatHotkeyText(Key key, ModifierKeys modifiers, bool compact = false)
@@ -324,13 +326,25 @@ public static class UiBehavior
     }
 
 
-    public static string BuildRestartArguments(int parentProcessId, bool showWindow)
+    /// <summary>
+    /// The mute state to set at launch, or null to leave the microphone alone. Restarts after an update or
+    /// for administrator rights keep the current state, because the user may be in a call.
+    /// </summary>
+    public static bool? StartupMuteRequest(int startupMuteMode, string[]? arguments)
+    {
+        if (HasArgument(arguments, UpdateManager.KeepMicStateFlag)) return null;
+        return startupMuteMode switch { 1 => true, 2 => false, _ => null };
+    }
+
+    public static string BuildRestartArguments(int parentProcessId, bool showWindow, bool keepMicState = false)
     {
         if (parentProcessId <= 0)
         {
             throw new ArgumentOutOfRangeException(nameof(parentProcessId));
         }
-        return "--wait-for-parent " + parentProcessId.ToString(CultureInfo.InvariantCulture) + (showWindow ? " --show" : " --minimized");
+        return "--wait-for-parent " + parentProcessId.ToString(CultureInfo.InvariantCulture)
+            + (showWindow ? " --show" : " --minimized")
+            + (keepMicState ? " " + UpdateManager.KeepMicStateFlag : string.Empty);
     }
 
     public static bool TryGetParentProcessId(string[]? arguments, out int processId)

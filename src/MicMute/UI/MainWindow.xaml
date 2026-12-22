@@ -1,6 +1,7 @@
 <Window x:Class="MicMute.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:m="clr-namespace:MicMute;assembly=MicMute"
         Title="Mic Mute"
         Width="412"
         SizeToContent="Height"
@@ -10,23 +11,25 @@
         ResizeMode="NoResize"
         ShowInTaskbar="True"
         WindowStartupLocation="Manual"
-        FontFamily="Segoe UI Variable Text, Segoe UI Variable Display, Segoe UI, sans-serif"
+        FontFamily="{x:Static m:AppFont.Family}"
         TextOptions.TextFormattingMode="Ideal"
-        TextOptions.TextRenderingMode="Auto"
-        TextOptions.TextHintingMode="Auto"
-        RenderOptions.ClearTypeHint="Auto"
+        TextOptions.TextRenderingMode="Grayscale"
+        TextOptions.TextHintingMode="Animated"
         RenderOptions.EdgeMode="Unspecified"
         RenderOptions.BitmapScalingMode="HighQuality"
         SnapsToDevicePixels="False"
         UseLayoutRounding="True"
-        FontWeight="Bold">
+        FontWeight="Medium">
 
     <Window.Resources>
         <!-- Responsive UI Scale Transform (applied to main shell; WPF Popups inherit ancestor transform automatically) -->
         <ScaleTransform x:Key="WindowContentScaleTransform" ScaleX="1.0" ScaleY="1.0" />
-        <!-- Dynamic Popup Typography: Display+ClearType at native 1.0 scale, Ideal+Auto when adaptively scaled -->
-        <TextFormattingMode x:Key="PopupTextFormattingMode">Display</TextFormattingMode>
-        <TextRenderingMode x:Key="PopupTextRenderingMode">ClearType</TextRenderingMode>
+        <Style TargetType="ToolTip">
+            <Setter Property="FontFamily" Value="{x:Static m:AppFont.Family}" />
+            <Setter Property="FontSize" Value="{x:Static m:AppFont.Small}" />
+            <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale" />
+            <Setter Property="TextOptions.TextHintingMode" Value="Animated" />
+        </Style>
 
         <!-- ========================================== -->
         <!-- Dynamic Theme Brushes (Apple Liquid Glass) -->
@@ -50,15 +53,11 @@
         <SolidColorBrush x:Key="BorderBrush" Color="#1FFFFFFF" />
         <SolidColorBrush x:Key="DividerBrush" Color="#14FFFFFF" />
 
-        <!-- Liquid Switch Brushes (Soft Silver-White in Dark Mode, Soft Graphite in Light Mode) -->
-        <SolidColorBrush x:Key="ToggleOnBrush" Color="#B8C0CC" />
-        <SolidColorBrush x:Key="ToggleOnBorderBrush" Color="#B8C0CC" />
-        <SolidColorBrush x:Key="ToggleOffBrush" Color="#1C1C1F" />
-        <SolidColorBrush x:Key="ToggleOffBorderBrush" Color="#3F3F46" />
+        <!-- Switches: white in dark mode, graphite in light mode, like sliders and selected buttons -->
+        <SolidColorBrush x:Key="ToggleOnBrush" Color="#F4F4F5" />
+        <SolidColorBrush x:Key="ToggleOffBrush" Color="#45454D" />
         <SolidColorBrush x:Key="ToggleKnobBrush" Color="#E4E4E7" />
-        <SolidColorBrush x:Key="ToggleKnobBorderBrush" Color="#C1C1CC" />
         <SolidColorBrush x:Key="ToggleKnobActiveBrush" Color="#18181B" />
-        <SolidColorBrush x:Key="ToggleKnobActiveBorderBrush" Color="#27272A" />
 
         <!-- Liquid Slider Brushes -->
         <SolidColorBrush x:Key="SliderTrackBrush" Color="#B8C0CC" />
@@ -137,6 +136,26 @@
         <SolidColorBrush x:Key="DangerBtnBorderBrush" Color="#78F87171" />
         <SolidColorBrush x:Key="DangerBtnTextBrush" Color="#F87171" />
 
+        <!-- Keyboard focus outlines; WPF shows them only while navigating with the keyboard -->
+        <Style x:Key="KeyboardFocusVisual">
+            <Setter Property="Control.Template">
+                <Setter.Value>
+                    <ControlTemplate>
+                        <Rectangle Margin="-2" RadiusX="8" RadiusY="8" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.5" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="RoundKeyboardFocusVisual">
+            <Setter Property="Control.Template">
+                <Setter.Value>
+                    <ControlTemplate>
+                        <Rectangle Margin="-2" RadiusX="50" RadiusY="50" Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.5" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- ========================================== -->
         <!-- Windows 11 Native Caption Buttons          -->
         <!-- ========================================== -->
@@ -145,7 +164,7 @@
             <Setter Property="Height" Value="32" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Foreground" Value="{DynamicResource TitleTextBrush}" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusVisual}" />
             <Setter Property="ClickMode" Value="Press" />
             <Setter Property="Template">
                 <Setter.Value>
@@ -179,7 +198,7 @@
             <Setter Property="Height" Value="32" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Foreground" Value="{DynamicResource TitleTextBrush}" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusVisual}" />
             <Setter Property="ClickMode" Value="Press" />
             <Setter Property="Template">
                 <Setter.Value>
@@ -216,7 +235,7 @@
             <Setter Property="Height" Value="32" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Foreground" Value="{DynamicResource TitleTextBrush}" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusVisual}" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="ClickMode" Value="Press" />
             <Setter Property="Template">
@@ -242,7 +261,7 @@
         <Style x:Key="TitleAppMenuButtonStyle" TargetType="Button">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Foreground" Value="{DynamicResource TitleTextBrush}" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusVisual}" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="ClickMode" Value="Press" />
             <Setter Property="Padding" Value="6,4,8,4" />
@@ -274,7 +293,7 @@
         <Style x:Key="AppDropdownItemButtonStyle" TargetType="Button">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Foreground" Value="{DynamicResource TextWhiteBrush}" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusVisual}" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Height" Value="32" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -312,7 +331,7 @@
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Padding" Value="12,10" />
             <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusVisual}" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
             <Setter Property="Template">
@@ -327,9 +346,6 @@
                                 RenderTransformOrigin="0.5,0.5"
                                 SnapsToDevicePixels="False"
                                 RenderOptions.EdgeMode="Unspecified">
-                            <Border.RenderTransform>
-                                <ScaleTransform x:Name="cardScale" ScaleX="1.0" ScaleY="1.0" />
-                            </Border.RenderTransform>
                             <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
@@ -342,30 +358,7 @@
                                 <Setter TargetName="cardBorder" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Trigger.EnterActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="cardScale" Storyboard.TargetProperty="ScaleX" To="0.985" Duration="0:0:0.07">
-                                                <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                            <DoubleAnimation Storyboard.TargetName="cardScale" Storyboard.TargetProperty="ScaleY" To="0.985" Duration="0:0:0.07">
-                                                <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.EnterActions>
-                                <Trigger.ExitActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="cardScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.15">
-                                                <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                            <DoubleAnimation Storyboard.TargetName="cardScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.15">
-                                                <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.ExitActions>
+                                <Setter TargetName="cardBorder" Property="m:Motion.PressScale" Value="0.985" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -373,210 +366,35 @@
             </Setter>
         </Style>
 
+        <!-- Switch, 52x30: a flat track and a knob. Each has an "off" and an "on" color that cross-fade while the knob slides. -->
         <Style x:Key="ToggleSwitchStyle" TargetType="CheckBox">
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-
+            <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusVisual}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="CheckBox">
-                        <Grid Width="52" Height="30" ClipToBounds="False" SnapsToDevicePixels="False" RenderOptions.EdgeMode="Unspecified">
-                            <!-- GPU-Composited Ambient Glow Ring (zero pixel shader cost) -->
-                            <Border x:Name="glow"
-                                    Width="56" Height="34"
-                                    Margin="-2,-1,-2,-3"
-                                    CornerRadius="17"
-                                    Background="{DynamicResource AccentHoverBrush}"
-                                    BorderBrush="{DynamicResource AccentBrush}"
-                                    BorderThickness="1.5"
-                                    Opacity="0"
-                                    IsHitTestVisible="False"
-                                    SnapsToDevicePixels="False"
-                                    RenderOptions.EdgeMode="Unspecified" />
-
-                            <!-- Liquid Glass Track & Recessed Trench -->
-                            <Border x:Name="track"
-                                    Width="52" Height="30"
-                                    Background="{DynamicResource ToggleOffBrush}"
-                                    BorderBrush="{DynamicResource ToggleOffBorderBrush}"
-                                    BorderThickness="1.2"
-                                    CornerRadius="15"
-                                    SnapsToDevicePixels="False"
-                                    RenderOptions.EdgeMode="Unspecified">
-                                <!-- Trench Depth & Refraction Overlay (Physical Overhead Lighting) -->
-                                <Grid SnapsToDevicePixels="False">
-                                    <Border Height="8" VerticalAlignment="Top" CornerRadius="14,14,0,0" Opacity="0.30" SnapsToDevicePixels="False">
-                                        <Border.Background>
-                                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                                <GradientStop Color="#40000000" Offset="0.0" />
-                                                <GradientStop Color="#00000000" Offset="1.0" />
-                                            </LinearGradientBrush>
-                                        </Border.Background>
-                                    </Border>
-                                    <Border Height="4" VerticalAlignment="Bottom" CornerRadius="0,0,14,14" Opacity="0.22" SnapsToDevicePixels="False">
-                                        <Border.Background>
-                                            <LinearGradientBrush StartPoint="0,1" EndPoint="0,0">
-                                                <GradientStop Color="#30FFFFFF" Offset="0.0" />
-                                                <GradientStop Color="#00FFFFFF" Offset="1.0" />
-                                            </LinearGradientBrush>
-                                        </Border.Background>
-                                    </Border>
-                                </Grid>
-                            </Border>
-
-                            <!-- Crystal Droplet Knob with Hardware-Accelerated Fluid Motion (zero pixel shader) -->
-                            <Grid Width="24" Height="24"
+                        <Grid Width="52" Height="30" Background="Transparent">
+                            <Border x:Name="trackOff" CornerRadius="15" Background="{DynamicResource ToggleOffBrush}" />
+                            <Border x:Name="trackOn" CornerRadius="15" Background="{DynamicResource ToggleOnBrush}" m:Motion.Fade="0" />
+                            <Grid x:Name="knobHost"
+                                  Width="24" Height="24"
+                                  Margin="3"
                                   HorizontalAlignment="Left"
-                                  Margin="3,3,0,3"
-                                  ClipToBounds="False"
-                                  SnapsToDevicePixels="False"
-                                  RenderOptions.EdgeMode="Unspecified">
-                                <Grid.RenderTransform>
-                                    <TransformGroup>
-                                        <ScaleTransform x:Name="knobSquishScale" ScaleX="1.0" ScaleY="1.0" CenterX="12" CenterY="12" />
-                                        <ScaleTransform x:Name="knobHoverScale" ScaleX="1.0" ScaleY="1.0" CenterX="12" CenterY="12" />
-                                        <TranslateTransform x:Name="knobTrans" X="0" />
-                                    </TransformGroup>
-                                </Grid.RenderTransform>
-                                <Ellipse Width="30" Height="30"
-                                         Margin="-3,-1.2,-3,-4.8"
-                                         IsHitTestVisible="False"
-                                         SnapsToDevicePixels="False"
-                                         RenderOptions.EdgeMode="Unspecified">
-                                    <Ellipse.Fill>
-                                        <RadialGradientBrush Center="0.5,0.5" GradientOrigin="0.5,0.5" RadiusX="0.5" RadiusY="0.5">
-                                            <GradientStop Color="#44000000" Offset="0.58" />
-                                            <GradientStop Color="#1B000000" Offset="0.82" />
-                                            <GradientStop Color="#00000000" Offset="1.0" />
-                                        </RadialGradientBrush>
-                                    </Ellipse.Fill>
-                                </Ellipse>
-                                <Border x:Name="knob"
-                                        Width="24" Height="24"
-                                        CornerRadius="12"
-                                        Background="{DynamicResource ToggleKnobBrush}"
-                                        BorderBrush="{DynamicResource ToggleKnobBorderBrush}"
-                                        BorderThickness="0.8"
-                                        SnapsToDevicePixels="False"
-                                        RenderOptions.EdgeMode="Unspecified"
-                                        Cursor="Hand">
-                                    <!-- Overhead Specular Crescent Highlight -->
-                                    <Border Height="5" Margin="4,1.5,4,0" VerticalAlignment="Top" CornerRadius="2.5">
-                                        <Border.Background>
-                                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                                <GradientStop Color="#F0FFFFFF" Offset="0.0" />
-                                                <GradientStop Color="#00FFFFFF" Offset="1.0" />
-                                            </LinearGradientBrush>
-                                        </Border.Background>
-                                    </Border>
-                                </Border>
+                                  RenderTransformOrigin="0.5,0.5">
+                                <Ellipse x:Name="knob" Fill="{DynamicResource ToggleKnobBrush}" Cursor="Hand" />
+                                <Ellipse x:Name="knobOn" Fill="{DynamicResource ToggleKnobActiveBrush}" IsHitTestVisible="False" m:Motion.Fade="0" />
                             </Grid>
                         </Grid>
                         <ControlTemplate.Triggers>
+                            <!-- The "off" colors fade away as well: left underneath, they would show as a thin rim -->
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="track" Property="Background" Value="{DynamicResource ToggleOnBrush}" />
-                                <Setter TargetName="track" Property="BorderBrush" Value="{DynamicResource ToggleOnBorderBrush}" />
-                                <Setter TargetName="knob" Property="Background" Value="{DynamicResource ToggleKnobActiveBrush}" />
-                                <Setter TargetName="knob" Property="BorderBrush" Value="{DynamicResource ToggleKnobActiveBorderBrush}" />
-                                <Trigger.EnterActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="knobTrans"
-                                                             Storyboard.TargetProperty="X"
-                                                             To="22"
-                                                             Duration="0:0:0.21">
-                                                <DoubleAnimation.EasingFunction>
-                                                    <ExponentialEase Exponent="3.2" EasingMode="EaseOut" />
-                                                </DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                            <DoubleAnimationUsingKeyFrames Storyboard.TargetName="knobSquishScale" Storyboard.TargetProperty="ScaleX">
-                                                <SplineDoubleKeyFrame KeyTime="0:0:0.08" Value="1.12" KeySpline="0.22,1,0.36,1" />
-                                                <SplineDoubleKeyFrame KeyTime="0:0:0.21" Value="1.00" KeySpline="0.22,1,0.36,1" />
-                                            </DoubleAnimationUsingKeyFrames>
-                                            <DoubleAnimation Storyboard.TargetName="glow"
-                                                             Storyboard.TargetProperty="Opacity"
-                                                             To="0.22"
-                                                             Duration="0:0:0.19">
-                                                <DoubleAnimation.EasingFunction>
-                                                    <ExponentialEase Exponent="3.2" EasingMode="EaseOut" />
-                                                </DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.EnterActions>
-                                <Trigger.ExitActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="knobTrans"
-                                                             Storyboard.TargetProperty="X"
-                                                             To="0"
-                                                             Duration="0:0:0.21">
-                                                <DoubleAnimation.EasingFunction>
-                                                    <ExponentialEase Exponent="3.2" EasingMode="EaseOut" />
-                                                </DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                            <DoubleAnimationUsingKeyFrames Storyboard.TargetName="knobSquishScale" Storyboard.TargetProperty="ScaleX">
-                                                <SplineDoubleKeyFrame KeyTime="0:0:0.08" Value="1.12" KeySpline="0.22,1,0.36,1" />
-                                                <SplineDoubleKeyFrame KeyTime="0:0:0.21" Value="1.00" KeySpline="0.22,1,0.36,1" />
-                                            </DoubleAnimationUsingKeyFrames>
-                                            <DoubleAnimation Storyboard.TargetName="glow"
-                                                             Storyboard.TargetProperty="Opacity"
-                                                             To="0"
-                                                             Duration="0:0:0.18">
-                                                <DoubleAnimation.EasingFunction>
-                                                    <ExponentialEase Exponent="3.2" EasingMode="EaseOut" />
-                                                </DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.ExitActions>
+                                <Setter TargetName="trackOff" Property="m:Motion.Fade" Value="0" />
+                                <Setter TargetName="trackOn" Property="m:Motion.Fade" Value="1" />
+                                <Setter TargetName="knob" Property="m:Motion.Fade" Value="0" />
+                                <Setter TargetName="knobOn" Property="m:Motion.Fade" Value="1" />
+                                <Setter TargetName="knobHost" Property="m:Motion.SlideX" Value="22" />
                             </Trigger>
-
-                            <!-- Hover Bounce Interaction on Knob Only (isolated on knobHoverScale so it never fights click squish) -->
                             <Trigger SourceName="knob" Property="IsMouseOver" Value="True">
-                                <Trigger.EnterActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="knobHoverScale"
-                                                             Storyboard.TargetProperty="ScaleX"
-                                                             To="1.09"
-                                                             Duration="0:0:0.14">
-                                                <DoubleAnimation.EasingFunction>
-                                                    <ExponentialEase Exponent="3.2" EasingMode="EaseOut" />
-                                                </DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                            <DoubleAnimation Storyboard.TargetName="knobHoverScale"
-                                                             Storyboard.TargetProperty="ScaleY"
-                                                             To="1.09"
-                                                             Duration="0:0:0.14">
-                                                <DoubleAnimation.EasingFunction>
-                                                    <ExponentialEase Exponent="3.2" EasingMode="EaseOut" />
-                                                </DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.EnterActions>
-                                <Trigger.ExitActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="knobHoverScale"
-                                                             Storyboard.TargetProperty="ScaleX"
-                                                             To="1.00"
-                                                             Duration="0:0:0.16">
-                                                <DoubleAnimation.EasingFunction>
-                                                    <ExponentialEase Exponent="3.2" EasingMode="EaseOut" />
-                                                </DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                            <DoubleAnimation Storyboard.TargetName="knobHoverScale"
-                                                             Storyboard.TargetProperty="ScaleY"
-                                                             To="1.00"
-                                                             Duration="0:0:0.16">
-                                                <DoubleAnimation.EasingFunction>
-                                                    <ExponentialEase Exponent="3.2" EasingMode="EaseOut" />
-                                                </DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.ExitActions>
+                                <Setter TargetName="knobHost" Property="m:Motion.HoverScale" Value="1.09" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -588,7 +406,7 @@
         <!-- LIQUID GLASS OSD DURATION SLIDER           -->
         <!-- ========================================== -->
         <Style x:Key="ModernSliderStyle" TargetType="Slider">
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusVisual}" />
             <Setter Property="Height" Value="28" />
             <Setter Property="ClipToBounds" Value="False" />
             <Setter Property="Template">
@@ -642,19 +460,13 @@
                                             <ControlTemplate TargetType="Thumb">
                                                 <Grid Background="Transparent" ClipToBounds="False" SnapsToDevicePixels="False" RenderOptions.EdgeMode="Unspecified">
                                                     <!-- Crystal Bead Thumb with GPU ScaleTransform and Radial Contact Shadow (zero shader/layout thrash) -->
-                                                    <Grid Width="18" Height="18"
+                                                    <Grid x:Name="thumbHost" Width="18" Height="18"
                                                           HorizontalAlignment="Center"
                                                           VerticalAlignment="Center"
                                                           ClipToBounds="False"
                                                           RenderTransformOrigin="0.5,0.5"
                                                           SnapsToDevicePixels="False"
                                                           RenderOptions.EdgeMode="Unspecified">
-                                                        <Grid.RenderTransform>
-                                                            <TransformGroup>
-                                                                <ScaleTransform x:Name="thumbHoverScale" ScaleX="1.0" ScaleY="1.0" />
-                                                                <ScaleTransform x:Name="thumbDragScale" ScaleX="1.0" ScaleY="1.0" />
-                                                            </TransformGroup>
-                                                        </Grid.RenderTransform>
                                                         <Ellipse Width="26" Height="26"
                                                                  Margin="-4,-2.5,-4,-5.5"
                                                                  IsHitTestVisible="False"
@@ -691,56 +503,10 @@
                                                 <ControlTemplate.Triggers>
                                                     <Trigger Property="IsMouseOver" Value="True">
                                                         <Setter Property="Cursor" Value="Hand" />
-                                                        <Trigger.EnterActions>
-                                                            <BeginStoryboard>
-                                                                <Storyboard>
-                                                                    <DoubleAnimation Storyboard.TargetName="thumbHoverScale" Storyboard.TargetProperty="ScaleX" To="1.14" Duration="0:0:0.14">
-                                                                        <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                                                    </DoubleAnimation>
-                                                                    <DoubleAnimation Storyboard.TargetName="thumbHoverScale" Storyboard.TargetProperty="ScaleY" To="1.14" Duration="0:0:0.14">
-                                                                        <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                                                    </DoubleAnimation>
-                                                                </Storyboard>
-                                                            </BeginStoryboard>
-                                                        </Trigger.EnterActions>
-                                                        <Trigger.ExitActions>
-                                                            <BeginStoryboard>
-                                                                <Storyboard>
-                                                                    <DoubleAnimation Storyboard.TargetName="thumbHoverScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.16">
-                                                                        <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                                                    </DoubleAnimation>
-                                                                    <DoubleAnimation Storyboard.TargetName="thumbHoverScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.16">
-                                                                        <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                                                    </DoubleAnimation>
-                                                                </Storyboard>
-                                                            </BeginStoryboard>
-                                                        </Trigger.ExitActions>
+                                                        <Setter TargetName="thumbHost" Property="m:Motion.HoverScale" Value="1.14" />
                                                     </Trigger>
                                                     <Trigger Property="IsDragging" Value="True">
-                                                        <Trigger.EnterActions>
-                                                            <BeginStoryboard>
-                                                                <Storyboard>
-                                                                    <DoubleAnimation Storyboard.TargetName="thumbDragScale" Storyboard.TargetProperty="ScaleX" To="0.93" Duration="0:0:0.08">
-                                                                        <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                                                    </DoubleAnimation>
-                                                                    <DoubleAnimation Storyboard.TargetName="thumbDragScale" Storyboard.TargetProperty="ScaleY" To="0.93" Duration="0:0:0.08">
-                                                                        <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                                                    </DoubleAnimation>
-                                                                </Storyboard>
-                                                            </BeginStoryboard>
-                                                        </Trigger.EnterActions>
-                                                        <Trigger.ExitActions>
-                                                            <BeginStoryboard>
-                                                                <Storyboard>
-                                                                    <DoubleAnimation Storyboard.TargetName="thumbDragScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.15">
-                                                                        <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                                                    </DoubleAnimation>
-                                                                    <DoubleAnimation Storyboard.TargetName="thumbDragScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.15">
-                                                                        <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                                                    </DoubleAnimation>
-                                                                </Storyboard>
-                                                            </BeginStoryboard>
-                                                        </Trigger.ExitActions>
+                                                        <Setter TargetName="thumbHost" Property="m:Motion.PressScale" Value="0.93" />
                                                     </Trigger>
                                                 </ControlTemplate.Triggers>
                                             </ControlTemplate>
@@ -761,7 +527,7 @@
             <Setter Property="Width" Value="96" />
             <Setter Property="Height" Value="96" />
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource RoundKeyboardFocusVisual}" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="RenderTransformOrigin" Value="0.5,0.5" />
             <Setter Property="ClickMode" Value="Press" />
@@ -769,12 +535,6 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Grid x:Name="rootGrid" Background="Transparent" RenderTransformOrigin="0.5,0.5" SnapsToDevicePixels="False" RenderOptions.EdgeMode="Unspecified">
-                            <Grid.RenderTransform>
-                                <TransformGroup>
-                                    <ScaleTransform x:Name="pressScale" ScaleX="1.0" ScaleY="1.0" />
-                                    <ScaleTransform x:Name="gridScale" ScaleX="1.0" ScaleY="1.0" />
-                                </TransformGroup>
-                            </Grid.RenderTransform>
 
                             <!-- Expanding Tactile Ripple Ring on State Toggle -->
                             <Ellipse x:Name="heroRippleRing"
@@ -786,27 +546,25 @@
                                      RenderTransformOrigin="0.5,0.5"
                                      SnapsToDevicePixels="False"
                                      RenderOptions.EdgeMode="Unspecified">
-                                <Ellipse.RenderTransform>
-                                    <ScaleTransform x:Name="heroRippleScale" ScaleX="0.92" ScaleY="0.92" />
-                                </Ellipse.RenderTransform>
                             </Ellipse>
 
                             <!-- Dynamic Ambient Halo (Physically Offset Downward from Overhead Light) -->
                             <Ellipse x:Name="glow"
                                      Width="98" Height="98"
-                                     Opacity="0.45"
+                                     m:Motion.Fade="0.45"
+                                     Fill="{DynamicResource HeroGlowActiveBrush}"
                                      Margin="0,5,0,0"
                                      SnapsToDevicePixels="False"
                                      RenderOptions.EdgeMode="Unspecified"
-                                     RenderTransformOrigin="0.5,0.5">
-                                <Ellipse.Fill>
-                                    <RadialGradientBrush Center="0.5,0.40" GradientOrigin="0.5,0.30" RadiusX="0.5" RadiusY="0.5">
-                                        <GradientStop Color="#40FFFFFF" Offset="0.0" />
-                                        <GradientStop Color="#15FFFFFF" Offset="0.5" />
-                                        <GradientStop Color="#00FFFFFF" Offset="1.0" />
-                                    </RadialGradientBrush>
-                                </Ellipse.Fill>
-                            </Ellipse>
+                                     RenderTransformOrigin="0.5,0.5" />
+                            <Ellipse x:Name="mutedGlow"
+                                     Width="98" Height="98"
+                                     m:Motion.Fade="0"
+                                     Fill="{DynamicResource HeroGlowMutedBrush}"
+                                     Margin="0,5,0,0"
+                                     SnapsToDevicePixels="False"
+                                     RenderOptions.EdgeMode="Unspecified"
+                                     RenderTransformOrigin="0.5,0.5" />
 
                             <!-- GPU Radial Contact Shadow & Outer Jewel-Cut Glass Bevel Ring (zero pixel shader) -->
                             <Ellipse Width="106" Height="106"
@@ -838,16 +596,10 @@
                                     BorderBrush="#85FFFFFF"
                                     BorderThickness="1"
                                     SnapsToDevicePixels="False"
-                                    RenderOptions.EdgeMode="Unspecified">
-                                <Border.Background>
-                                    <RadialGradientBrush Center="0.35,0.25" GradientOrigin="0.35,0.25" RadiusX="0.65" RadiusY="0.65">
-                                        <GradientStop Color="#FFFFFFFF" Offset="0.0" />
-                                        <GradientStop Color="#FFE4E4E7" Offset="0.45" />
-                                        <GradientStop Color="#FFD4D4D8" Offset="0.85" />
-                                        <GradientStop Color="#FFA1A1AA" Offset="1.0" />
-                                    </RadialGradientBrush>
-                                </Border.Background>
+                                    RenderOptions.EdgeMode="Unspecified"
+                                    Background="{DynamicResource HeroLensActiveBrush}">
                                 <Grid SnapsToDevicePixels="False">
+                                    <Border x:Name="mutedLens" CornerRadius="33" Background="{DynamicResource HeroLensMutedBrush}" m:Motion.Fade="0" />
                                     <!-- Overhead Specular Curved Glass Highlight -->
                                     <Ellipse Width="44" Height="18"
                                              HorizontalAlignment="Center"
@@ -881,6 +633,14 @@
                                               SnapsToDevicePixels="False"
                                               RenderOptions.EdgeMode="Unspecified"
                                               Data="F1M12,14.6207084655762L11.859619140625,14.9596195220947C11.7419919967651,15.0772457122803,11.5794925689697,15.1499996185303,11.3999996185303,15.1499996185303L10.6802673339844,15.1499996185303 11.0701627731323,17.0822620391846 12.2169790267944,18.7830219268799 13.9177379608154,19.929838180542 16,20.3500003814697 18.0822620391846,19.929838180542 19.7830219268799,18.7830219268799 20.929838180542,17.0822620391846 21.3197326660156,15.1499996185303 20.6000003814697,15.1499996185303C20.4205074310303,15.1499996185303,20.2580070495605,15.0772457122803,20.140380859375,14.9596195220947L20,14.6207094192505 20,15C20,17.2091388702393,18.2091388702393,19,16,19C13.7908611297607,19,12,17.2091388702393,12,15L12,14.6207084655762z M16,4C18.2091388702393,4,20,5.79086112976074,20,8L20,14.3792915344238 20.140380859375,14.0403804779053C20.2580070495605,13.9227542877197,20.4205074310303,13.8500003814697,20.6000003814697,13.8500003814697L21.3500003814697,13.8500003814697 21.3500003814697,13C21.3500003814697,12.6410150527954 21.6410140991211,12.3500003814697 22,12.3500003814697 22.3589859008789,12.3500003814697 22.6499996185303,12.6410150527954 22.6499996185303,13L22.6499996185303,13.8707113265991 23.0596199035645,14.0403804779053C23.17724609375,14.1580076217651 23.25,14.3205070495605 23.25,14.5 23.25,14.6794929504395 23.17724609375,14.8419923782349 23.0596199035645,14.9596195220947L22.6215019226074,15.1410932540894 22.1271438598633,17.588680267334 20.7022609710693,19.7022609710693 18.588680267334,21.1271438598633 16.7000007629395,21.5086154937744 16.7000007629395,24.8500003814697 19.5,24.8500003814697C19.8589859008789,24.8500003814697 20.1499996185303,25.1410140991211 20.1499996185303,25.5 20.1499996185303,25.8589859008789 19.8589859008789,26.1499996185303 19.5,26.1499996185303L12.5,26.1499996185303C12.1410150527954,26.1499996185303 11.8500003814697,25.8589859008789 11.8500003814697,25.5 11.8500003814697,25.1410140991211 12.1410150527954,24.8500003814697 12.5,24.8500003814697L15.3000001907349,24.8500003814697 15.3000001907349,21.5086154937744 13.4113206863403,21.1271438598633 11.297739982605,19.7022609710693 9.87285709381104,17.588680267334 9.37849807739258,15.1410932540894 8.94038009643555,14.9596195220947C8.82275390625,14.8419923782349 8.75,14.6794929504395 8.75,14.5 8.75,14.3205070495605 8.82275390625,14.1580076217651 8.94038009643555,14.0403804779053L9.35000038146973,13.8707113265991 9.35000038146973,13C9.35000038146973,12.6410150527954 9.64101505279541,12.3500003814697 10,12.3500003814697 10.3589849472046,12.3500003814697 10.6499996185303,12.6410150527954 10.6499996185303,13L10.6499996185303,13.8500003814697 11.3999996185303,13.8500003814697C11.5794925689697,13.8500003814697,11.7419919967651,13.9227542877197,11.859619140625,14.0403804779053L12,14.3792915344238 12,8C12,5.79086112976074,13.7908611297607,4,16,4z" />
+                                        <Path x:Name="mutedIcon"
+                                              Fill="#FFFFFF"
+                                              m:Motion.Fade="0"
+                                              Stretch="Uniform"
+                                              Width="32" Height="32"
+                                              SnapsToDevicePixels="False"
+                                              RenderOptions.EdgeMode="Unspecified"
+                                              Data="F1M12,14.6207084655762L11.859619140625,14.9596195220947C11.7419919967651,15.0772457122803,11.5794925689697,15.1499996185303,11.3999996185303,15.1499996185303L10.6802673339844,15.1499996185303 11.0701627731323,17.0822620391846 12.2169790267944,18.7830219268799 13.9177379608154,19.929838180542 16,20.3500003814697 18.0822620391846,19.929838180542 19.7830219268799,18.7830219268799 20.929838180542,17.0822620391846 21.3197326660156,15.1499996185303 20.6000003814697,15.1499996185303C20.4205074310303,15.1499996185303,20.2580070495605,15.0772457122803,20.140380859375,14.9596195220947L20,14.6207094192505 20,15C20,17.2091388702393,18.2091388702393,19,16,19C13.7908611297607,19,12,17.2091388702393,12,15L12,14.6207084655762z M16,4C18.2091388702393,4,20,5.79086112976074,20,8L20,14.3792915344238 20.140380859375,14.0403804779053C20.2580070495605,13.9227542877197,20.4205074310303,13.8500003814697,20.6000003814697,13.8500003814697L21.3500003814697,13.8500003814697 21.3500003814697,13C21.3500003814697,12.6410150527954 21.6410140991211,12.3500003814697 22,12.3500003814697 22.3589859008789,12.3500003814697 22.6499996185303,12.6410150527954 22.6499996185303,13L22.6499996185303,13.8707113265991 23.0596199035645,14.0403804779053C23.17724609375,14.1580076217651 23.25,14.3205070495605 23.25,14.5 23.25,14.6794929504395 23.17724609375,14.8419923782349 23.0596199035645,14.9596195220947L22.6215019226074,15.1410932540894 22.1271438598633,17.588680267334 20.7022609710693,19.7022609710693 18.588680267334,21.1271438598633 16.7000007629395,21.5086154937744 16.7000007629395,24.8500003814697 19.5,24.8500003814697C19.8589859008789,24.8500003814697 20.1499996185303,25.1410140991211 20.1499996185303,25.5 20.1499996185303,25.8589859008789 19.8589859008789,26.1499996185303 19.5,26.1499996185303L12.5,26.1499996185303C12.1410150527954,26.1499996185303 11.8500003814697,25.8589859008789 11.8500003814697,25.5 11.8500003814697,25.1410140991211 12.1410150527954,24.8500003814697 12.5,24.8500003814697L15.3000001907349,24.8500003814697 15.3000001907349,21.5086154937744 13.4113206863403,21.1271438598633 11.297739982605,19.7022609710693 9.87285709381104,17.588680267334 9.37849807739258,15.1410932540894 8.94038009643555,14.9596195220947C8.82275390625,14.8419923782349 8.75,14.6794929504395 8.75,14.5 8.75,14.3205070495605 8.82275390625,14.1580076217651 8.94038009643555,14.0403804779053L9.35000038146973,13.8707113265991 9.35000038146973,13C9.35000038146973,12.6410150527954 9.64101505279541,12.3500003814697 10,12.3500003814697 10.3589849472046,12.3500003814697 10.6499996185303,12.6410150527954 10.6499996185303,13L10.6499996185303,13.8500003814697 11.3999996185303,13.8500003814697C11.5794925689697,13.8500003814697,11.7419919967651,13.9227542877197,11.859619140625,14.0403804779053L12,14.3792915344238 12,8C12,5.79086112976074,13.7908611297607,4,16,4z" />
                                         <!-- Clean Diagonal Slash Line for Muted State Matching App Logo (app.ico) -->
                                         <Line x:Name="slashBg"
                                               X1="3" Y1="3" X2="29" Y2="29"
@@ -888,149 +648,45 @@
                                               StrokeThickness="5.0"
                                               StrokeStartLineCap="Round"
                                               StrokeEndLineCap="Round"
-                                              RenderTransformOrigin="0.5,0.5"
+                                              StrokeDashCap="Round"
+                                              m:Motion.Draw="0"
                                               SnapsToDevicePixels="False"
-                                              RenderOptions.EdgeMode="Unspecified"
-                                              Visibility="Collapsed">
-                                            <Line.RenderTransform>
-                                                <ScaleTransform x:Name="slashBgScale" ScaleX="1.0" ScaleY="1.0" />
-                                            </Line.RenderTransform>
-                                        </Line>
+                                              RenderOptions.EdgeMode="Unspecified" />
                                         <Line x:Name="slash"
                                               X1="3" Y1="3" X2="29" Y2="29"
                                               Stroke="#FFFFFF"
                                               StrokeThickness="2.5"
                                               StrokeStartLineCap="Round"
                                               StrokeEndLineCap="Round"
-                                              RenderTransformOrigin="0.5,0.5"
+                                              StrokeDashCap="Round"
+                                              m:Motion.Draw="0"
                                               SnapsToDevicePixels="False"
-                                              RenderOptions.EdgeMode="Unspecified"
-                                              Visibility="Collapsed">
-                                            <Line.RenderTransform>
-                                                <ScaleTransform x:Name="slashScale" ScaleX="1.0" ScaleY="1.0" />
-                                            </Line.RenderTransform>
-                                        </Line>
+                                              RenderOptions.EdgeMode="Unspecified" />
                                     </Grid>
                                 </Grid>
                             </Border>
                         </Grid>
 
                         <ControlTemplate.Triggers>
-                            <Trigger Property="Tag" Value="Active">
-                                <Setter TargetName="slashBg" Property="Visibility" Value="Collapsed" />
-                                <Setter TargetName="slash" Property="Visibility" Value="Collapsed" />
-                                <Setter TargetName="glow" Property="Fill" Value="{DynamicResource HeroGlowActiveBrush}" />
-                                <Setter TargetName="lens" Property="Background" Value="{DynamicResource HeroLensActiveBrush}" />
-                                <Setter TargetName="iconPath" Property="Fill" Value="{DynamicResource HeroIconActiveBrush}" />
-                                <Setter TargetName="heroRippleRing" Property="Stroke" Value="{DynamicResource AccentBrush}" />
-                                <Trigger.EnterActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="heroRippleScale" Storyboard.TargetProperty="ScaleX" From="0.95" To="1.22" Duration="0:0:0.30">
-                                                <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                            <DoubleAnimation Storyboard.TargetName="heroRippleScale" Storyboard.TargetProperty="ScaleY" From="0.95" To="1.22" Duration="0:0:0.30">
-                                                <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                            <DoubleAnimationUsingKeyFrames Storyboard.TargetName="heroRippleRing" Storyboard.TargetProperty="Opacity">
-                                                <DiscreteDoubleKeyFrame KeyTime="0:0:0" Value="0.45" />
-                                                <SplineDoubleKeyFrame KeyTime="0:0:0.30" Value="0.0" KeySpline="0.22,1,0.36,1" />
-                                            </DoubleAnimationUsingKeyFrames>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.EnterActions>
-                            </Trigger>
 
                             <!-- Standard Balanced UI Red Muted State (White Icon & Slash matching App Logo, frozen shared brushes) -->
                             <Trigger Property="Tag" Value="Muted">
-                                <Setter TargetName="lens" Property="Background" Value="{DynamicResource HeroLensMutedBrush}" />
-                                <Setter TargetName="glow" Property="Fill" Value="{DynamicResource HeroGlowMutedBrush}" />
-                                <Setter TargetName="iconPath" Property="Fill" Value="#FFFFFF" />
+                                <Setter TargetName="glow" Property="m:Motion.Fade" Value="0" />
+                                <Setter TargetName="mutedGlow" Property="m:Motion.Fade" Value="0.45" />
+                                <Setter TargetName="mutedLens" Property="m:Motion.Fade" Value="1" />
+                                <Setter TargetName="mutedIcon" Property="m:Motion.Fade" Value="1" />
+                                <Setter TargetName="slashBg" Property="m:Motion.Draw" Value="1" />
+                                <Setter TargetName="slash" Property="m:Motion.Draw" Value="1" />
                                 <Setter TargetName="heroRippleRing" Property="Stroke" Value="#EF4444" />
-                                <Setter TargetName="slashBg" Property="Visibility" Value="Visible" />
-                                <Setter TargetName="slash" Property="Visibility" Value="Visible" />
-                                <Trigger.EnterActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="slashScale" Storyboard.TargetProperty="ScaleX" From="0.2" To="1.0" Duration="0:0:0.19">
-                                                <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                            <DoubleAnimation Storyboard.TargetName="slashScale" Storyboard.TargetProperty="ScaleY" From="0.2" To="1.0" Duration="0:0:0.19">
-                                                <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                            <DoubleAnimation Storyboard.TargetName="slashBgScale" Storyboard.TargetProperty="ScaleX" From="0.2" To="1.0" Duration="0:0:0.19">
-                                                <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                            <DoubleAnimation Storyboard.TargetName="slashBgScale" Storyboard.TargetProperty="ScaleY" From="0.2" To="1.0" Duration="0:0:0.19">
-                                                <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                            <DoubleAnimation Storyboard.TargetName="heroRippleScale" Storyboard.TargetProperty="ScaleX" From="0.95" To="1.22" Duration="0:0:0.30">
-                                                <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                            <DoubleAnimation Storyboard.TargetName="heroRippleScale" Storyboard.TargetProperty="ScaleY" From="0.95" To="1.22" Duration="0:0:0.30">
-                                                <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                            <DoubleAnimationUsingKeyFrames Storyboard.TargetName="heroRippleRing" Storyboard.TargetProperty="Opacity">
-                                                <DiscreteDoubleKeyFrame KeyTime="0:0:0" Value="0.55" />
-                                                <SplineDoubleKeyFrame KeyTime="0:0:0.30" Value="0.0" KeySpline="0.22,1,0.36,1" />
-                                            </DoubleAnimationUsingKeyFrames>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.EnterActions>
+                                <Setter TargetName="heroRippleRing" Property="m:Motion.Ripple" Value="1" />
                             </Trigger>
 
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Trigger.EnterActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="gridScale" Storyboard.TargetProperty="ScaleX" To="1.035" Duration="0:0:0.16">
-                                                <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                            <DoubleAnimation Storyboard.TargetName="gridScale" Storyboard.TargetProperty="ScaleY" To="1.035" Duration="0:0:0.16">
-                                                <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.EnterActions>
-                                <Trigger.ExitActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="gridScale" Storyboard.TargetProperty="ScaleX" To="1.00" Duration="0:0:0.18">
-                                                <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                            <DoubleAnimation Storyboard.TargetName="gridScale" Storyboard.TargetProperty="ScaleY" To="1.00" Duration="0:0:0.18">
-                                                <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.ExitActions>
+                                <Setter TargetName="rootGrid" Property="m:Motion.HoverScale" Value="1.035" />
                             </Trigger>
 
                             <Trigger Property="IsPressed" Value="True">
-                                <Trigger.EnterActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="pressScale" Storyboard.TargetProperty="ScaleX" To="0.93" Duration="0:0:0.08">
-                                                <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                            <DoubleAnimation Storyboard.TargetName="pressScale" Storyboard.TargetProperty="ScaleY" To="0.93" Duration="0:0:0.08">
-                                                <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.EnterActions>
-                                <Trigger.ExitActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="pressScale" Storyboard.TargetProperty="ScaleX" To="1.00" Duration="0:0:0.21">
-                                                <DoubleAnimation.EasingFunction><BackEase Amplitude="0.18" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                            <DoubleAnimation Storyboard.TargetName="pressScale" Storyboard.TargetProperty="ScaleY" To="1.00" Duration="0:0:0.21">
-                                                <DoubleAnimation.EasingFunction><BackEase Amplitude="0.18" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.ExitActions>
+                                <Setter TargetName="rootGrid" Property="m:Motion.PressScale" Value="0.93" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -1051,12 +707,9 @@
             <Setter Property="Background" Value="{DynamicResource InputBgBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="FontSize" Value="{x:Static m:AppFont.Normal}" />
             <Setter Property="Padding" Value="10,6" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-            <Setter Property="RenderOptions.ClearTypeHint" Value="Auto" />
-            <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
-            <Setter Property="TextOptions.TextRenderingMode" Value="Auto" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusVisual}" />
             <Setter Property="RenderOptions.EdgeMode" Value="Unspecified" />
             <Setter Property="SnapsToDevicePixels" Value="False" />
             <Setter Property="UseLayoutRounding" Value="True" />
@@ -1064,11 +717,8 @@
                 <Setter.Value>
                     <Style TargetType="ComboBoxItem">
                         <Setter Property="Foreground" Value="{DynamicResource TextWhiteBrush}" />
-                        <Setter Property="FontSize" Value="11.5" />
+                        <Setter Property="FontSize" Value="{x:Static m:AppFont.Normal}" />
                         <Setter Property="Padding" Value="10,7" />
-                        <Setter Property="RenderOptions.ClearTypeHint" Value="Enabled" />
-                        <Setter Property="TextOptions.TextFormattingMode" Value="{DynamicResource PopupTextFormattingMode}" />
-                        <Setter Property="TextOptions.TextRenderingMode" Value="{DynamicResource PopupTextRenderingMode}" />
                         <Setter Property="SnapsToDevicePixels" Value="False" />
                         <Setter Property="UseLayoutRounding" Value="True" />
                         <Setter Property="Template">
@@ -1147,8 +797,6 @@
                                                                   Content="{Binding Path=SelectionBoxItem, RelativeSource={RelativeSource AncestorType=ComboBox}}"
                                                                   ContentTemplate="{Binding Path=SelectionBoxItemTemplate, RelativeSource={RelativeSource AncestorType=ComboBox}}"
                                                                   TextBlock.Foreground="{DynamicResource TextWhiteBrush}"
-                                                                  TextOptions.TextFormattingMode="Ideal"
-                                                                  TextOptions.TextRenderingMode="Auto"
                                                                   VerticalAlignment="Center" />
                                                 <Path x:Name="arrow"
                                                       Grid.Column="1"
@@ -1159,9 +807,6 @@
                                                       SnapsToDevicePixels="False"
                                                       RenderOptions.EdgeMode="Unspecified"
                                                       RenderTransformOrigin="0.5,0.5">
-                                                    <Path.RenderTransform>
-                                                        <RotateTransform x:Name="arrowRot" Angle="0" />
-                                                    </Path.RenderTransform>
                                                 </Path>
                                             </Grid>
                                         </Border>
@@ -1171,34 +816,7 @@
                                             </Trigger>
                                             <Trigger Property="IsChecked" Value="True">
                                                 <Setter TargetName="border" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
-                                                <Trigger.EnterActions>
-                                                    <BeginStoryboard>
-                                                        <Storyboard>
-                                                            <DoubleAnimation Storyboard.TargetName="arrowRot"
-                                                                             Storyboard.TargetProperty="Angle"
-                                                                             To="180"
-                                                                             Duration="0:0:0.20">
-                                                                <DoubleAnimation.EasingFunction>
-                                                                    <ExponentialEase Exponent="4.5" EasingMode="EaseOut" />
-                                                                </DoubleAnimation.EasingFunction>
-                                                            </DoubleAnimation>
-                                                        </Storyboard>
-                                                    </BeginStoryboard>
-                                                </Trigger.EnterActions>
-                                                <Trigger.ExitActions>
-                                                    <BeginStoryboard>
-                                                        <Storyboard>
-                                                            <DoubleAnimation Storyboard.TargetName="arrowRot"
-                                                                             Storyboard.TargetProperty="Angle"
-                                                                             To="0"
-                                                                             Duration="0:0:0.20">
-                                                                <DoubleAnimation.EasingFunction>
-                                                                    <ExponentialEase Exponent="4.5" EasingMode="EaseOut" />
-                                                                </DoubleAnimation.EasingFunction>
-                                                            </DoubleAnimation>
-                                                        </Storyboard>
-                                                    </BeginStoryboard>
-                                                </Trigger.ExitActions>
+                                                <Setter TargetName="arrow" Property="m:Motion.Angle" Value="180" />
                                             </Trigger>
                                         </ControlTemplate.Triggers>
                                     </ControlTemplate>
@@ -1210,9 +828,6 @@
                                    Focusable="False"
                                    Placement="Bottom"
                                    PopupAnimation="None"
-                                   TextOptions.TextFormattingMode="{DynamicResource PopupTextFormattingMode}"
-                                   TextOptions.TextRenderingMode="{DynamicResource PopupTextRenderingMode}"
-                                   RenderOptions.ClearTypeHint="Enabled"
                                    SnapsToDevicePixels="False"
                                    UseLayoutRounding="True">
                                 <Border x:Name="dropDownBorder"
@@ -1223,16 +838,11 @@
                                         BorderThickness="0"
                                         Margin="0,4,0,8"
                                         RenderTransformOrigin="0.5,0"
-                                        TextOptions.TextFormattingMode="{DynamicResource PopupTextFormattingMode}"
-                                        TextOptions.TextRenderingMode="{DynamicResource PopupTextRenderingMode}"
-                                        RenderOptions.ClearTypeHint="Enabled"
+                                        TextOptions.TextHintingMode="Animated"
                                         SnapsToDevicePixels="False"
                                         UseLayoutRounding="True">
                                     <Border.RenderTransform>
-                                        <TransformGroup>
-                                            <ScaleTransform x:Name="dropDownScale" ScaleX="1" ScaleY="1" />
-                                            <TranslateTransform x:Name="dropDownTranslate" Y="0" />
-                                        </TransformGroup>
+                                        <TranslateTransform x:Name="dropDownTranslate" Y="0" />
                                     </Border.RenderTransform>
                                     <Grid>
                                         <!-- Sibling shadow layer cached on GPU prevents DropShadowEffect from re-running or rasterizing dropdown text -->
@@ -1250,24 +860,15 @@
                                                 BorderBrush="{DynamicResource BorderBrush}"
                                                 BorderThickness="1"
                                                 CornerRadius="10"
-                                                Padding="4"
-                                                RenderOptions.ClearTypeHint="Enabled"
-                                                TextOptions.TextFormattingMode="{DynamicResource PopupTextFormattingMode}"
-                                                TextOptions.TextRenderingMode="{DynamicResource PopupTextRenderingMode}">
+                                                Padding="4">
                                             <ScrollViewer SnapsToDevicePixels="False"
                                                           UseLayoutRounding="True"
-                                                          RenderOptions.ClearTypeHint="Enabled"
-                                                          TextOptions.TextFormattingMode="{DynamicResource PopupTextFormattingMode}"
-                                                          TextOptions.TextRenderingMode="{DynamicResource PopupTextRenderingMode}"
                                                           HorizontalScrollBarVisibility="Disabled"
                                                           VerticalScrollBarVisibility="Auto">
                                                 <StackPanel IsItemsHost="True"
                                                             KeyboardNavigation.DirectionalNavigation="Cycle"
                                                             SnapsToDevicePixels="False"
-                                                            UseLayoutRounding="True"
-                                                            RenderOptions.ClearTypeHint="Enabled"
-                                                            TextOptions.TextFormattingMode="{DynamicResource PopupTextFormattingMode}"
-                                                            TextOptions.TextRenderingMode="{DynamicResource PopupTextRenderingMode}" />
+                                                            UseLayoutRounding="True" />
                                             </ScrollViewer>
                                         </Border>
                                     </Grid>
@@ -1286,11 +887,11 @@
             <Setter Property="Background" Value="{DynamicResource InputBgBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="FontSize" Value="11" />
-            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="FontSize" Value="{x:Static m:AppFont.Normal}" />
+            <Setter Property="FontWeight" Value="Medium" />
             <Setter Property="Padding" Value="12,0" />
             <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusVisual}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -1301,9 +902,6 @@
                                 CornerRadius="6"
                                 Padding="{TemplateBinding Padding}"
                                 RenderTransformOrigin="0.5,0.5">
-                            <Border.RenderTransform>
-                                <ScaleTransform x:Name="btnScale" ScaleX="1.0" ScaleY="1.0" />
-                            </Border.RenderTransform>
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
@@ -1312,30 +910,7 @@
                                 <Setter TargetName="border" Property="Background" Value="{DynamicResource AccentHoverBrush}" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Trigger.EnterActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="btnScale" Storyboard.TargetProperty="ScaleX" To="0.965" Duration="0:0:0.07">
-                                                <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                            <DoubleAnimation Storyboard.TargetName="btnScale" Storyboard.TargetProperty="ScaleY" To="0.965" Duration="0:0:0.07">
-                                                <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.EnterActions>
-                                <Trigger.ExitActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="btnScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.14">
-                                                <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                            <DoubleAnimation Storyboard.TargetName="btnScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.14">
-                                                <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.ExitActions>
+                                <Setter TargetName="border" Property="m:Motion.PressScale" Value="0.965" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -1348,10 +923,10 @@
             <Setter Property="VerticalAlignment" Value="Stretch" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Foreground" Value="{DynamicResource TextGrayBrush}" />
-            <Setter Property="FontSize" Value="10" />
-            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="FontSize" Value="{x:Static m:AppFont.Small}" />
+            <Setter Property="FontWeight" Value="Medium" />
             <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusVisual}" />
             <Setter Property="ClickMode" Value="Press" />
             <Setter Property="Template">
                 <Setter.Value>
@@ -1361,7 +936,7 @@
                                 CornerRadius="4"
                                 SnapsToDevicePixels="False"
                                 RenderOptions.EdgeMode="Unspecified">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <ContentPresenter Margin="0,0,0,1" HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
@@ -1385,11 +960,11 @@
             <Setter Property="Background" Value="{DynamicResource DangerBtnBgBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource DangerBtnBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="FontSize" Value="11.5" />
-            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="FontSize" Value="{x:Static m:AppFont.Normal}" />
+            <Setter Property="FontWeight" Value="Medium" />
             <Setter Property="Padding" Value="12,0" />
             <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusVisual}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -1402,9 +977,6 @@
                                 RenderTransformOrigin="0.5,0.5"
                                 SnapsToDevicePixels="False"
                                 RenderOptions.EdgeMode="Unspecified">
-                            <Border.RenderTransform>
-                                <ScaleTransform x:Name="dangerBtnScale" ScaleX="1.0" ScaleY="1.0" />
-                            </Border.RenderTransform>
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
@@ -1413,30 +985,7 @@
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="border" Property="Background" Value="{DynamicResource DangerBtnPressedBgBrush}" />
-                                <Trigger.EnterActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="dangerBtnScale" Storyboard.TargetProperty="ScaleX" To="0.965" Duration="0:0:0.07">
-                                                <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                            <DoubleAnimation Storyboard.TargetName="dangerBtnScale" Storyboard.TargetProperty="ScaleY" To="0.965" Duration="0:0:0.07">
-                                                <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.EnterActions>
-                                <Trigger.ExitActions>
-                                    <BeginStoryboard>
-                                        <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="dangerBtnScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.14">
-                                                <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                            <DoubleAnimation Storyboard.TargetName="dangerBtnScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.14">
-                                                <DoubleAnimation.EasingFunction><ExponentialEase Exponent="3.2" EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                                            </DoubleAnimation>
-                                        </Storyboard>
-                                    </BeginStoryboard>
-                                </Trigger.ExitActions>
+                                <Setter TargetName="border" Property="m:Motion.PressScale" Value="0.965" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -1522,12 +1071,6 @@
             SnapsToDevicePixels="False"
             RenderOptions.EdgeMode="Unspecified"
             RenderTransformOrigin="0.5,0.5">
-        <Border.RenderTransform>
-            <TransformGroup>
-                <ScaleTransform x:Name="rootScaleTransform" ScaleX="1.0" ScaleY="1.0" />
-                <TranslateTransform x:Name="rootTranslateTransform" X="0.0" Y="0.0" />
-            </TransformGroup>
-        </Border.RenderTransform>
         <Grid x:Name="rootGrid" SnapsToDevicePixels="False" RenderOptions.EdgeMode="Unspecified">
             <Grid.RowDefinitions>
                 <RowDefinition Height="38" />
@@ -1562,7 +1105,7 @@
                             VerticalAlignment="Center"
                             Margin="8,0,0,0"
                             ToolTip="MicMute Menu"
-                            Click="BtnAppMenu_Click">
+                            Click="BtnAppMenu_Click" AutomationProperties.Name="MicMute menu">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Path x:Name="titleBarIcon"
                                   Data="F1M12,14.6207084655762L11.859619140625,14.9596195220947C11.7419919967651,15.0772457122803,11.5794925689697,15.1499996185303,11.3999996185303,15.1499996185303L10.6802673339844,15.1499996185303 11.0701627731323,17.0822620391846 12.2169790267944,18.7830219268799 13.9177379608154,19.929838180542 16,20.3500003814697 18.0822620391846,19.929838180542 19.7830219268799,18.7830219268799 20.929838180542,17.0822620391846 21.3197326660156,15.1499996185303 20.6000003814697,15.1499996185303C20.4205074310303,15.1499996185303,20.2580070495605,15.0772457122803,20.140380859375,14.9596195220947L20,14.6207094192505 20,15C20,17.2091388702393,18.2091388702393,19,16,19C13.7908611297607,19,12,17.2091388702393,12,15L12,14.6207084655762z M16,4C18.2091388702393,4,20,5.79086112976074,20,8L20,14.3792915344238 20.140380859375,14.0403804779053C20.2580070495605,13.9227542877197,20.4205074310303,13.8500003814697,20.6000003814697,13.8500003814697L21.3500003814697,13.8500003814697 21.3500003814697,13C21.3500003814697,12.6410150527954 21.6410140991211,12.3500003814697 22,12.3500003814697 22.3589859008789,12.3500003814697 22.6499996185303,12.6410150527954 22.6499996185303,13L22.6499996185303,13.8707113265991 23.0596199035645,14.0403804779053C23.17724609375,14.1580076217651 23.25,14.3205070495605 23.25,14.5 23.25,14.6794929504395 23.17724609375,14.8419923782349 23.0596199035645,14.9596195220947L22.6215019226074,15.1410932540894 22.1271438598633,17.588680267334 20.7022609710693,19.7022609710693 18.588680267334,21.1271438598633 16.7000007629395,21.5086154937744 16.7000007629395,24.8500003814697 19.5,24.8500003814697C19.8589859008789,24.8500003814697 20.1499996185303,25.1410140991211 20.1499996185303,25.5 20.1499996185303,25.8589859008789 19.8589859008789,26.1499996185303 19.5,26.1499996185303L12.5,26.1499996185303C12.1410150527954,26.1499996185303 11.8500003814697,25.8589859008789 11.8500003814697,25.5 11.8500003814697,25.1410140991211 12.1410150527954,24.8500003814697 12.5,24.8500003814697L15.3000001907349,24.8500003814697 15.3000001907349,21.5086154937744 13.4113206863403,21.1271438598633 11.297739982605,19.7022609710693 9.87285709381104,17.588680267334 9.37849807739258,15.1410932540894 8.94038009643555,14.9596195220947C8.82275390625,14.8419923782349 8.75,14.6794929504395 8.75,14.5 8.75,14.3205070495605 8.82275390625,14.1580076217651 8.94038009643555,14.0403804779053L9.35000038146973,13.8707113265991 9.35000038146973,13C9.35000038146973,12.6410150527954 9.64101505279541,12.3500003814697 10,12.3500003814697 10.3589849472046,12.3500003814697 10.6499996185303,12.6410150527954 10.6499996185303,13L10.6499996185303,13.8500003814697 11.3999996185303,13.8500003814697C11.5794925689697,13.8500003814697,11.7419919967651,13.9227542877197,11.859619140625,14.0403804779053L12,14.3792915344238 12,8C12,5.79086112976074,13.7908611297607,4,16,4z"
@@ -1575,14 +1118,14 @@
                                   Margin="0,0,7,0" />
                             <TextBlock Text="MicMute"
                                        Foreground="{DynamicResource TitleTextBrush}"
-                                       FontWeight="Bold"
-                                       FontSize="12"
+                                       FontWeight="SemiBold"
+                                       FontSize="{x:Static m:AppFont.Title}"
                                        VerticalAlignment="Center" />
                             <TextBlock x:Name="tbTitleVersion"
                                        Text="v1.0.0"
                                        Foreground="{DynamicResource TextDimBrush}"
-                                       FontWeight="SemiBold"
-                                       FontSize="9.5"
+                                       FontWeight="Normal"
+                                       FontSize="{x:Static m:AppFont.Small}"
                                        Margin="5,1,0,0"
                                        VerticalAlignment="Center" />
                             <Ellipse x:Name="dotTitleUpdate"
@@ -1620,9 +1163,6 @@
                            AllowsTransparency="True"
                            StaysOpen="True"
                            PopupAnimation="None"
-                           TextOptions.TextFormattingMode="{DynamicResource PopupTextFormattingMode}"
-                           TextOptions.TextRenderingMode="{DynamicResource PopupTextRenderingMode}"
-                           RenderOptions.ClearTypeHint="Enabled"
                            SnapsToDevicePixels="False"
                            UseLayoutRounding="True">
                         <Border x:Name="borderAppMenu"
@@ -1631,17 +1171,11 @@
                                 MinWidth="226"
                                 Margin="18,10,18,22"
                                 RenderTransformOrigin="0.5,0.0"
-                                TextOptions.TextFormattingMode="{DynamicResource PopupTextFormattingMode}"
-                                TextOptions.TextRenderingMode="{DynamicResource PopupTextRenderingMode}"
-                                RenderOptions.ClearTypeHint="Enabled"
+                                TextOptions.TextHintingMode="Animated"
                                 SnapsToDevicePixels="False"
-                                UseLayoutRounding="True"
-                                TextElement.FontFamily="Segoe UI Variable Text, Segoe UI Variable Display, Segoe UI, sans-serif">
+                                UseLayoutRounding="True">
                             <Border.RenderTransform>
-                                <TransformGroup>
-                                    <ScaleTransform x:Name="appMenuScale" ScaleX="1" ScaleY="1" />
-                                    <TranslateTransform x:Name="appMenuTranslate" Y="0" />
-                                </TransformGroup>
+                                <TranslateTransform x:Name="appMenuTranslate" Y="0" />
                             </Border.RenderTransform>
                             <Grid>
                                 <!-- Sibling shadow layer cached on GPU prevents DropShadowEffect from re-running or rasterizing menu text -->
@@ -1659,16 +1193,13 @@
                                         BorderBrush="{DynamicResource BorderBrush}"
                                         BorderThickness="1"
                                         CornerRadius="10"
-                                        Padding="4,6"
-                                        RenderOptions.ClearTypeHint="Enabled"
-                                        TextOptions.TextFormattingMode="{DynamicResource PopupTextFormattingMode}"
-                                        TextOptions.TextRenderingMode="{DynamicResource PopupTextRenderingMode}">
+                                        Padding="4,6">
                                     <StackPanel>
                                 <!-- Option 0A: Startup Mic State -->
                                 <Button x:Name="btnMenuStartupState"
                                         Style="{StaticResource AppDropdownItemButtonStyle}"
                                         ToolTip="Choose whether MicMute keeps the current mic state or forces Muted/Live on startup"
-                                        Click="BtnMenuStartupState_Click">
+                                        Click="BtnMenuStartupState_Click" AutomationProperties.Name="Microphone state at startup">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="20" />
@@ -1683,12 +1214,11 @@
                                               VerticalAlignment="Center" />
                                         <TextBlock Grid.Column="1"
                                                    Text="Startup State"
-                                                   FontSize="12"
+                                                   FontSize="{x:Static m:AppFont.Normal}"
                                                    FontWeight="Normal"
                                                    Foreground="{DynamicResource TextWhiteBrush}"
                                                    VerticalAlignment="Center"
                                                    Margin="4,0,0,0" />
-                                        <TextBlock x:Name="tbMenuStartupState" Text="Startup: Keep Last" Visibility="Collapsed" />
                                         <Border x:Name="borderMenuStartupBadge"
                                                 Grid.Column="2"
                                                 MinWidth="64"
@@ -1701,8 +1231,8 @@
                                                 VerticalAlignment="Center">
                                             <TextBlock x:Name="tbMenuStartupBadge"
                                                        Text="Keep Last"
-                                                       FontSize="10"
-                                                       FontWeight="Bold"
+                                                       FontSize="{x:Static m:AppFont.Small}"
+                                                       FontWeight="Medium"
                                                        Foreground="{DynamicResource TextGrayBrush}"
                                                        HorizontalAlignment="Center"
                                                        VerticalAlignment="Center" />
@@ -1714,7 +1244,7 @@
                                 <Button x:Name="btnMenuSyncAllMics"
                                         Style="{StaticResource AppDropdownItemButtonStyle}"
                                         ToolTip="Mute and unmute all active capture microphones together"
-                                        Click="BtnMenuSyncAllMics_Click">
+                                        Click="BtnMenuSyncAllMics_Click" AutomationProperties.Name="Sync all microphones">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="20" />
@@ -1729,12 +1259,11 @@
                                               VerticalAlignment="Center" />
                                         <TextBlock Grid.Column="1"
                                                    Text="Sync All Mics"
-                                                   FontSize="12"
+                                                   FontSize="{x:Static m:AppFont.Normal}"
                                                    FontWeight="Normal"
                                                    Foreground="{DynamicResource TextWhiteBrush}"
                                                    VerticalAlignment="Center"
                                                    Margin="4,0,0,0" />
-                                        <TextBlock x:Name="tbMenuSyncAllMics" Text="Sync All Mics: Off" Visibility="Collapsed" />
                                         <Border x:Name="borderMenuSyncBadge"
                                                 Grid.Column="2"
                                                 MinWidth="40"
@@ -1747,8 +1276,8 @@
                                                 VerticalAlignment="Center">
                                             <TextBlock x:Name="tbMenuSyncBadge"
                                                        Text="OFF"
-                                                       FontSize="10"
-                                                       FontWeight="Bold"
+                                                       FontSize="{x:Static m:AppFont.Small}"
+                                                       FontWeight="Medium"
                                                        Foreground="{DynamicResource TextGrayBrush}"
                                                        HorizontalAlignment="Center"
                                                        VerticalAlignment="Center" />
@@ -1760,7 +1289,7 @@
                                 <Button x:Name="btnMenuLockMute"
                                         Style="{StaticResource AppDropdownItemButtonStyle}"
                                         ToolTip="Prevent other apps from changing your microphone mute state"
-                                        Click="BtnMenuLockMute_Click">
+                                        Click="BtnMenuLockMute_Click" AutomationProperties.Name="Mute Lock">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="20" />
@@ -1775,12 +1304,11 @@
                                               VerticalAlignment="Center" />
                                         <TextBlock Grid.Column="1"
                                                    Text="Mute Lock"
-                                                   FontSize="12"
+                                                   FontSize="{x:Static m:AppFont.Normal}"
                                                    FontWeight="Normal"
                                                    Foreground="{DynamicResource TextWhiteBrush}"
                                                    VerticalAlignment="Center"
                                                    Margin="4,0,0,0" />
-                                        <TextBlock x:Name="tbMenuLockMute" Text="Mute Lock: Off" Visibility="Collapsed" />
                                         <Border x:Name="borderMenuLockBadge"
                                                 Grid.Column="2"
                                                 MinWidth="40"
@@ -1793,8 +1321,8 @@
                                                 VerticalAlignment="Center">
                                             <TextBlock x:Name="tbMenuLockBadge"
                                                        Text="OFF"
-                                                       FontSize="10"
-                                                       FontWeight="Bold"
+                                                       FontSize="{x:Static m:AppFont.Small}"
+                                                       FontWeight="Medium"
                                                        Foreground="{DynamicResource TextGrayBrush}"
                                                        HorizontalAlignment="Center"
                                                        VerticalAlignment="Center" />
@@ -1812,7 +1340,7 @@
                                 <Button x:Name="btnMenuCheckUpdates"
                                         Style="{StaticResource AppDropdownItemButtonStyle}"
                                         ToolTip="Check GitHub for the latest MicMute release and update automatically"
-                                        Click="BtnMenuCheckUpdates_Click">
+                                        Click="BtnMenuCheckUpdates_Click" AutomationProperties.Name="Check for updates">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="20" />
@@ -1833,7 +1361,7 @@
                                         <TextBlock x:Name="tbMenuCheckUpdates"
                                                    Grid.Column="1"
                                                    Text="Check for Updates..."
-                                                   FontSize="12"
+                                                   FontSize="{x:Static m:AppFont.Normal}"
                                                    FontWeight="Normal"
                                                    Foreground="{DynamicResource TextWhiteBrush}"
                                                    VerticalAlignment="Center"
@@ -1851,8 +1379,8 @@
                                                 Visibility="Collapsed">
                                             <TextBlock x:Name="tbMenuUpdateBadge"
                                                        Text="OK"
-                                                       FontSize="10"
-                                                       FontWeight="Bold"
+                                                       FontSize="{x:Static m:AppFont.Small}"
+                                                       FontWeight="Medium"
                                                        Foreground="{DynamicResource TextGrayBrush}"
                                                        HorizontalAlignment="Center"
                                                        VerticalAlignment="Center" />
@@ -1864,7 +1392,7 @@
                                 <Button x:Name="btnMenuAbout"
                                         Style="{StaticResource AppDropdownItemButtonStyle}"
                                         ToolTip="View MicMute version and project information"
-                                        Click="BtnMenuAbout_Click">
+                                        Click="BtnMenuAbout_Click" AutomationProperties.Name="About MicMute">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="20" />
@@ -1878,7 +1406,7 @@
                                               VerticalAlignment="Center" />
                                         <TextBlock Grid.Column="1"
                                                    Text="About MicMute"
-                                                   FontSize="12"
+                                                   FontSize="{x:Static m:AppFont.Normal}"
                                                    FontWeight="Normal"
                                                    Foreground="{DynamicResource TextWhiteBrush}"
                                                    VerticalAlignment="Center"
@@ -1909,7 +1437,7 @@
                                         <TextBlock x:Name="tbMenuVersion"
                                                    Grid.Column="1"
                                                    Text="Version 1.0.0"
-                                                   FontSize="11"
+                                                   FontSize="{x:Static m:AppFont.Small}" FontWeight="Normal"
                                                    Foreground="{DynamicResource TextDimBrush}"
                                                    VerticalAlignment="Center"
                                                    Margin="4,0,0,0" />
@@ -1927,7 +1455,7 @@
                         <Button x:Name="btnTitleTheme"
                                 Style="{StaticResource TitleThemeButtonStyle}"
                                 ToolTip="Toggle Theme (Light / Dark)"
-                                Click="BtnTitleTheme_Click">
+                                Click="BtnTitleTheme_Click" AutomationProperties.Name="Switch between light and dark theme">
                             <Path x:Name="pathTitleTheme"
                                   Width="13" Height="13"
                                   Stretch="Uniform"
@@ -1943,8 +1471,8 @@
                                 </Path.RenderTransform>
                             </Path>
                         </Button>
-                        <Button x:Name="btnMinimize" Style="{StaticResource Win11MinimizeButtonStyle}" ToolTip="Minimize" Click="MinimizeButton_Click" />
-                        <Button x:Name="btnClose" Style="{StaticResource Win11CloseButtonStyle}" ToolTip="Close" Click="CloseButton_Click" />
+                        <Button x:Name="btnMinimize" Style="{StaticResource Win11MinimizeButtonStyle}" ToolTip="Minimize" Click="MinimizeButton_Click" AutomationProperties.Name="Minimize" />
+                        <Button x:Name="btnClose" Style="{StaticResource Win11CloseButtonStyle}" ToolTip="Close" Click="CloseButton_Click" AutomationProperties.Name="Close to tray" />
                     </StackPanel>
                 </Grid>
             </Border>
@@ -1966,7 +1494,7 @@
                                 Style="{StaticResource MicToggleButtonStyle}"
                                 HorizontalAlignment="Center"
                                 Tag="Active"
-                                Click="BtnStateToggle_Click" />
+                                Click="BtnStateToggle_Click" AutomationProperties.Name="Mute or unmute the microphone" />
 
                         <!-- High-Precision Jewel Status Capsule (Bordered Liquid Pill) -->
                         <Border x:Name="borderStatusCapsule"
@@ -1975,7 +1503,7 @@
                                 BorderThickness="1"
                                 CornerRadius="12"
                                 Width="158"
-                                Padding="14,4"
+                                Padding="9,4"
                                 HorizontalAlignment="Center"
                                 SnapsToDevicePixels="False"
                                 RenderOptions.EdgeMode="Unspecified"
@@ -2007,15 +1535,15 @@
                                 <TextBlock x:Name="tbStatusText"
                                            Text="MICROPHONE LIVE"
                                            Foreground="{DynamicResource StatusCapsuleTextBrush}"
-                                           FontWeight="Bold"
-                                           FontSize="10.5"
+                                           FontWeight="SemiBold"
+                                           FontSize="{x:Static m:AppFont.Small}"
                                            VerticalAlignment="Center" />
                             </StackPanel>
                         </Border>
 
                         <!-- Display-only Hotkey Pill: "Press [ Insert ] to toggle" -->
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,5,0,0">
-                            <TextBlock x:Name="tbHeroHotkeyPrefix" Text="Press " FontWeight="Bold" Foreground="{DynamicResource TextGrayBrush}" FontSize="10.5" VerticalAlignment="Center" />
+                            <TextBlock x:Name="tbHeroHotkeyPrefix" Text="Press " FontWeight="Medium" Foreground="{DynamicResource TextGrayBrush}" FontSize="{x:Static m:AppFont.Normal}" VerticalAlignment="Center" />
                             <Border Background="{DynamicResource KeycapBgBrush}"
                                     BorderBrush="{DynamicResource KeycapBorderBrush}"
                                     BorderThickness="1"
@@ -2030,13 +1558,11 @@
                                            MaxWidth="190"
                                            TextTrimming="CharacterEllipsis"
                                            Foreground="{DynamicResource KeycapTextBrush}"
-                                           FontFamily="Cascadia Mono, Consolas, Segoe UI Variable Text, Segoe UI, monospace"
-                                           FontWeight="Bold"
-                                           FontSize="10"
-                                           Margin="0,1,0,0"
+                                           FontWeight="SemiBold"
+                                           FontSize="{x:Static m:AppFont.Small}"
                                            VerticalAlignment="Center" />
                             </Border>
-                            <TextBlock x:Name="tbHeroHotkeySuffix" Text=" to toggle" FontWeight="Bold" Foreground="{DynamicResource TextGrayBrush}" FontSize="10.5" VerticalAlignment="Center" />
+                            <TextBlock x:Name="tbHeroHotkeySuffix" Text=" to toggle" FontWeight="Medium" Foreground="{DynamicResource TextGrayBrush}" FontSize="{x:Static m:AppFont.Normal}" VerticalAlignment="Center" />
                         </StackPanel>
 
                         <!-- Active Power-Mode Chips (Shown only when Mute Lock or Sync All Mics is enabled) -->
@@ -2067,8 +1593,8 @@
                                           RenderOptions.EdgeMode="Unspecified" />
                                     <TextBlock Text="Mute Lock"
                                                Foreground="{DynamicResource TextGrayBrush}"
-                                               FontSize="9.5"
-                                               FontWeight="Bold"
+                                               FontSize="{x:Static m:AppFont.Small}"
+                                               FontWeight="Medium"
                                                VerticalAlignment="Center" />
                                 </StackPanel>
                             </Border>
@@ -2094,8 +1620,8 @@
                                           RenderOptions.EdgeMode="Unspecified" />
                                     <TextBlock Text="All Mics"
                                                Foreground="{DynamicResource TextGrayBrush}"
-                                               FontSize="9.5"
-                                               FontWeight="Bold"
+                                               FontSize="{x:Static m:AppFont.Small}"
+                                               FontWeight="Medium"
                                                VerticalAlignment="Center" />
                                 </StackPanel>
                             </Border>
@@ -2141,15 +1667,15 @@
                                 </Border>
 
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                    <TextBlock Text="Microphone Input" Foreground="{DynamicResource TextWhiteBrush}" FontSize="12" FontWeight="Bold" />
-                                    <TextBlock Text="Active capture audio device" Foreground="{DynamicResource TextGrayBrush}" FontSize="9.5" FontWeight="SemiBold" />
+                                    <TextBlock Text="Microphone Input" Foreground="{DynamicResource TextWhiteBrush}" FontSize="{x:Static m:AppFont.Title}" FontWeight="SemiBold" />
+                                    <TextBlock Text="Active capture audio device" Foreground="{DynamicResource TextGrayBrush}" FontSize="{x:Static m:AppFont.Small}" FontWeight="Normal" />
                                 </StackPanel>
                             </Grid>
 
                             <ComboBox x:Name="cbDevices"
                                       Style="{StaticResource ModernComboBoxStyle}"
                                       HorizontalAlignment="Stretch"
-                                      Margin="0,0,0,8">
+                                      Margin="0,0,0,8" AutomationProperties.Name="Microphone">
                                 <ComboBox.ItemTemplate>
                                     <DataTemplate>
                                         <TextBlock Text="{Binding Name}"
@@ -2157,8 +1683,8 @@
                                                    TextTrimming="CharacterEllipsis"
                                                    Foreground="{DynamicResource TextWhiteBrush}"
                                                    VerticalAlignment="Center"
-                                                   FontSize="11.5"
-                                                   FontWeight="SemiBold" />
+                                                   FontSize="{x:Static m:AppFont.Normal}"
+                                                   FontWeight="Medium" />
                                     </DataTemplate>
                                 </ComboBox.ItemTemplate>
                             </ComboBox>
@@ -2196,11 +1722,11 @@
 
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBlock Text="Shortcut Key" Foreground="{DynamicResource TextWhiteBrush}" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" />
+                                        <TextBlock Text="Shortcut Key" Foreground="{DynamicResource TextWhiteBrush}" FontSize="{x:Static m:AppFont.Title}" FontWeight="SemiBold" VerticalAlignment="Center" />
                                         <Button x:Name="btnHotkeyMode"
                                                 Height="19"
                                                 Content="Toggle"
-                                                FontSize="10"
+                                                FontSize="{x:Static m:AppFont.Small}"
                                                 Padding="7,0"
                                                 Margin="6,0,0,0"
                                                 ToolTip="Switch between Toggle mode and Hold mode (Push-to-Talk / Push-to-Mute)"
@@ -2208,7 +1734,7 @@
                                                 Click="BtnHotkeyMode_Click"
                                                 VerticalAlignment="Center" />
                                     </StackPanel>
-                                    <TextBlock x:Name="tbHotkeySubtitle" Text="Global toggle hotkey" Foreground="{DynamicResource TextGrayBrush}" FontSize="9.5" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="tbHotkeySubtitle" Text="Global toggle hotkey" Foreground="{DynamicResource TextGrayBrush}" FontSize="{x:Static m:AppFont.Small}" FontWeight="Normal" />
                                 </StackPanel>
 
                                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
@@ -2228,11 +1754,9 @@
                                         <TextBlock x:Name="tbHotkey"
                                                    Text="Insert"
                                                    Foreground="{DynamicResource KeycapTextBrush}"
-                                                   FontFamily="Cascadia Mono, Consolas, Segoe UI Variable Text, Segoe UI, monospace"
-                                                   FontWeight="Bold"
-                                                   FontSize="11"
+                                                   FontWeight="SemiBold"
+                                                   FontSize="{x:Static m:AppFont.Normal}"
                                                    TextTrimming="CharacterEllipsis"
-                                                   Margin="0,1.5,0,0"
                                                    VerticalAlignment="Center"
                                                    HorizontalAlignment="Center" />
                                     </Border>
@@ -2252,7 +1776,7 @@
                             Style="{StaticResource SettingsToggleCardButtonStyle}"
                             ToolTip="Open or close Settings (OSD, sound effects, startup &amp; data)"
                             Margin="0,0,0,6"
-                            Click="BtnSettingsToggle_Click">
+                            Click="BtnSettingsToggle_Click" AutomationProperties.Name="Settings">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
@@ -2287,8 +1811,8 @@
                             </Border>
 
                             <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                <TextBlock Text="Settings" Foreground="{DynamicResource TextWhiteBrush}" FontSize="12" FontWeight="Bold" />
-                                <TextBlock Text="OSD, sound effects, startup &amp; data" Foreground="{DynamicResource TextGrayBrush}" FontSize="9.5" FontWeight="SemiBold" />
+                                <TextBlock Text="Settings" Foreground="{DynamicResource TextWhiteBrush}" FontSize="{x:Static m:AppFont.Title}" FontWeight="SemiBold" />
+                                <TextBlock Text="OSD, sound effects, startup &amp; data" Foreground="{DynamicResource TextGrayBrush}" FontSize="{x:Static m:AppFont.Small}" FontWeight="Normal" />
                             </StackPanel>
 
                             <Path Grid.Column="2"
@@ -2363,23 +1887,22 @@
                                     <TextBlock x:Name="tbUpdateBannerTitle"
                                                Text="Checking for updates..."
                                                Foreground="{DynamicResource TextWhiteBrush}"
-                                               FontSize="10.5"
-                                               FontWeight="Bold"
+                                               FontSize="{x:Static m:AppFont.Normal}"
+                                               FontWeight="Medium"
                                                TextTrimming="CharacterEllipsis" />
                                     <TextBlock x:Name="tbUpdateBannerDetail"
                                                Text="Connecting to GitHub Releases"
                                                Foreground="{DynamicResource TextGrayBrush}"
-                                               FontSize="9"
-                                               FontWeight="SemiBold"
+                                               FontSize="{x:Static m:AppFont.Small}"
+                                               FontWeight="Normal"
                                                TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
                                 <TextBlock x:Name="tbUpdateBannerPercent"
                                            Grid.Column="2"
                                            Text=""
                                            Foreground="{DynamicResource TextGrayBrush}"
-                                           FontFamily="Cascadia Mono, Consolas, Segoe UI Variable Text, Segoe UI, monospace"
-                                           FontSize="10"
-                                           FontWeight="Bold"
+                                           FontSize="{x:Static m:AppFont.Small}"
+                                           FontWeight="Medium"
                                            Margin="8,0,0,0"
                                            VerticalAlignment="Center" />
                             </Grid>
@@ -2454,8 +1977,8 @@
                             <TextBlock x:Name="tbWarningMessage"
                                        Grid.Column="1"
                                        Foreground="{DynamicResource WarningTextBrush}"
-                                       FontSize="10.5"
-                                       FontWeight="Bold"
+                                       FontSize="{x:Static m:AppFont.Normal}"
+                                       FontWeight="Medium"
                                        TextWrapping="Wrap"
                                        VerticalAlignment="Center" />
                         </Grid>
@@ -2486,7 +2009,7 @@
                         SnapsToDevicePixels="False"
                         RenderOptions.EdgeMode="Unspecified">
                     <Border.RenderTransform>
-                        <ScaleTransform x:Name="modalCardScale" ScaleX="0.96" ScaleY="0.96" />
+                        <TranslateTransform x:Name="modalCardMove" />
                     </Border.RenderTransform>
                     <Grid>
                         <!-- Sibling shadow layer cached on GPU prevents DropShadowEffect from re-running or rasterizing modal text -->
@@ -2517,14 +2040,14 @@
                                     <TextBlock x:Name="tbModalTitle"
                                                Text="Confirm Action"
                                                Foreground="{DynamicResource TextWhiteBrush}"
-                                               FontSize="14"
-                                               FontWeight="Bold"
+                                               FontSize="{x:Static m:AppFont.Large}"
+                                               FontWeight="SemiBold"
                                                Margin="0,0,0,6" />
                                     <TextBlock x:Name="tbModalMessage"
                                                Text="Are you sure?"
                                                Foreground="{DynamicResource TextGrayBrush}"
-                                               FontSize="11.5"
-                                               FontWeight="SemiBold"
+                                               FontSize="{x:Static m:AppFont.Normal}"
+                                               FontWeight="Normal"
                                                TextWrapping="Wrap"
                                                LineHeight="17"
                                                Margin="0,0,0,16" />
@@ -2538,14 +2061,12 @@
                                                 Grid.Column="0"
                                                 Height="32"
                                                 Content="Cancel"
-                                                FontSize="11.5"
                                                 Style="{StaticResource SecondaryActionButtonStyle}"
                                                 Click="BtnModalCancel_Click" />
                                         <Button x:Name="btnModalConfirm"
                                                 Grid.Column="2"
                                                 Height="32"
                                                 Content="Confirm"
-                                                FontSize="11.5"
                                                 Style="{StaticResource SecondaryActionButtonStyle}"
                                                 Click="BtnModalConfirm_Click" />
                                     </Grid>

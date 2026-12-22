@@ -28,6 +28,114 @@ public static class SettingsCases
         test("sound volume serializes, deserializes, and normalizes within bounds", SoundVolumeSettingsCodecSerializationAndClamping);
         test("power mode settings serialize, deserialize, and normalize within bounds", PowerModeSettingsSerializeDeserializeAndNormalize);
         test("OSD position serializes, deserializes, and normalizes to valid anchors", OsdPositionSettingsSerializeDeserializeAndNormalize);
+        test("fix 6: a briefly locked settings file is waited for", LockedFileIsWaitedFor);
+        test("fix 6: a file that stays locked is never overwritten by defaults", LockedFileIsPreserved);
+        test("fix 6: a damaged settings file is restored from the previous version", DamagedFileIsRestored);
+        test("fix 6: a damaged file without a backup is kept for the user", DamagedFileIsKept);
+        test("fix 6: deleting settings.json still resets to defaults", DeletedFileMeansDefaults);
+        test("fix 6: a missing settings folder is reported", MissingFolderIsReported);
+        test("fix 8: another program's settings.json is never changed or deleted", ForeignSettingsAreLeftAlone);
+        test("fix 11: a volume copied from Windows by older versions is dropped", CopiedVolumeIsDropped);
+    }
+
+    private static AppSettings Mine => new() { SelectedDeviceId = "my-mic", Hotkey = Key.Insert, StartupMuteMode = 1 };
+
+    private static void LockedFileIsWaitedFor()
+    {
+        using var scope = new SettingsScope();
+        scope.WriteSettings(SettingsCodec.Serialize(Mine));
+        var locked = new FileStream(scope.SettingsFile, FileMode.Open, FileAccess.Read, FileShare.None);
+        using var release = new Timer(_ => locked.Dispose(), null, 150, Timeout.Infinite);
+        Check.Equal(Mine, scope.Store.Load());
+        Check.True(scope.Store.TakeLoadWarning() == null);
+    }
+
+    private static void LockedFileIsPreserved()
+    {
+        using var scope = new SettingsScope();
+        scope.WriteSettings(SettingsCodec.Serialize(Mine));
+        using (new FileStream(scope.SettingsFile, FileMode.Open, FileAccess.Read, FileShare.None))
+            Check.Equal(Key.F1, scope.Store.Load().Hotkey);
+        Check.True(scope.Store.TakeLoadWarning() != null, "the user must be told");
+        Check.True(scope.Store.TakeLoadWarning() == null, "once");
+        scope.Store.Save(scope.Store.Load() with { LightMode = true });
+        scope.Store.Flush();
+        string kept = Path.Combine(scope.DefaultDirectory, SettingsStore.RescuedFileName);
+        Check.Equal(Mine, SettingsCodec.Deserialize(File.ReadAllText(kept)), "the old settings must still exist");
+    }
+
+    private static void DamagedFileIsRestored()
+    {
+        using var scope = new SettingsScope();
+        scope.Store.Save(Mine);
+        scope.Store.Flush();
+        scope.Store.Save(Mine with { LightMode = true });
+        scope.Store.Flush();
+        Check.True(File.Exists(Path.Combine(scope.DefaultDirectory, SettingsStore.BackupFileName)), "saving keeps the previous version");
+        File.WriteAllText(scope.SettingsFile, "\0\0\0\0\0\0"); // what a power cut can leave behind
+        using var reopened = new SettingsStore(scope.DefaultDirectory, scope.AppDirectory);
+        Check.Equal(Mine, reopened.Load());
+        Check.True(reopened.TakeLoadWarning()!.Contains("restored"));
+        reopened.Flush();
+        Check.Equal(Mine, SettingsCodec.Deserialize(File.ReadAllText(scope.SettingsFile)), "the repaired file must be written back");
+    }
+
+    private static void DamagedFileIsKept()
+    {
+        using var scope = new SettingsScope();
+        const string damaged = "{\"SelectedDeviceId\":\"my-mic\",\"Hotkey\":31,";
+        scope.WriteSettings(damaged);
+        scope.Store.Save(scope.Store.Load() with { LightMode = true });
+        scope.Store.Flush();
+        Check.Equal(damaged, File.ReadAllText(Path.Combine(scope.DefaultDirectory, SettingsStore.RescuedFileName)));
+        Check.True(SettingsCodec.Deserialize(File.ReadAllText(scope.SettingsFile)).LightMode, "new changes are saved again");
+    }
+
+    private static void DeletedFileMeansDefaults()
+    {
+        using var scope = new SettingsScope();
+        scope.Store.Save(Mine); scope.Store.Flush();
+        scope.Store.Save(Mine with { LightMode = true }); scope.Store.Flush();
+        File.Delete(scope.SettingsFile);
+        using var reopened = new SettingsStore(scope.DefaultDirectory, scope.AppDirectory);
+        Check.Equal(new AppSettings(), reopened.Load());
+        Check.True(reopened.TakeLoadWarning() == null);
+    }
+
+    private static void MissingFolderIsReported()
+    {
+        using var scope = new SettingsScope();
+        string custom = Path.Combine(scope.Root, "usb");
+        scope.Store.SetCustomDataFolder(custom);
+        Directory.Move(custom, custom + "-unplugged");
+        using var reopened = new SettingsStore(scope.DefaultDirectory, scope.AppDirectory);
+        reopened.Load();
+        Check.True(reopened.TakeLoadWarning()!.Contains(custom));
+    }
+
+    private static void ForeignSettingsAreLeftAlone()
+    {
+        const string foreign = "{\"editor.fontSize\":14,\"theme\":\"other app\"}";
+        using var scope = new SettingsScope();
+        string beside = Path.Combine(scope.AppDirectory, "settings.json");
+        File.WriteAllText(beside, foreign);
+        Check.Equal(scope.DefaultDirectory, scope.Store.GetDataFolderPath(), "that file does not mean portable mode");
+        scope.Store.Save(Mine); scope.Store.Flush();
+        scope.Store.SetCustomDataFolder(Path.Combine(scope.Root, "custom"));
+        Check.Equal(foreign, File.ReadAllText(beside), "not overwritten by a save, not deleted by a move");
+
+        string occupied = Directory.CreateDirectory(Path.Combine(scope.Root, "occupied")).FullName;
+        File.WriteAllText(Path.Combine(occupied, "settings.json"), foreign);
+        Check.Throws<IOException>(() => scope.Store.SetCustomDataFolder(occupied));
+        Check.Equal(foreign, File.ReadAllText(Path.Combine(occupied, "settings.json")));
+        Check.Equal(Mine, scope.Store.Load(), "a refused move changes nothing");
+    }
+
+    private static void CopiedVolumeIsDropped()
+    {
+        Check.Equal(100, SettingsCodec.Deserialize("{\"SoundVolume\":55,\"SoundVolumeCustomized\":false}").SoundVolume);
+        Check.Equal(55, SettingsCodec.Deserialize("{\"SoundVolume\":55,\"SoundVolumeCustomized\":true}").SoundVolume);
+        Check.Equal(55, SettingsCodec.Deserialize("{\"SoundVolume\":55}").SoundVolume);
     }
 
     private static void LoadsCompactEscapedJson()
@@ -96,7 +204,7 @@ public static class SettingsCases
         scope.WriteSettings("""
             {
               "SelectedDeviceId": "C:\\Users\\me, \"Mic\"",
-              "CustomDataPath": "D:\\Settings, Backup",
+              "OsdPosition": "Top",
               "Hotkey": 94,
               "HotkeyModifiers": 3
             }
@@ -105,7 +213,7 @@ public static class SettingsCases
         AppSettings settings = scope.Store.Load();
 
         Check.Equal("C:\\Users\\me, \"Mic\"", settings.SelectedDeviceId);
-        Check.Equal("D:\\Settings, Backup", settings.CustomDataPath);
+        Check.Equal("Top", settings.OsdPosition);
         Check.Equal(Key.F5, settings.Hotkey);
         Check.Equal(ModifierKeys.Alt | ModifierKeys.Control, settings.HotkeyModifiers);
     }
@@ -248,29 +356,7 @@ public static class SettingsCases
 
     private static void SoundVolumeSettingsCodecSerializationAndClamping()
     {
-        // Default is 100 and uncustomized (so first launch/reset follows Windows output volume)
-        AppSettings defaults = new();
-        Check.Equal(100, defaults.SoundVolume);
-        Check.True(!defaults.SoundVolumeCustomized, "Default SoundVolumeCustomized must be false");
-
-        // Legacy JSON with non-default SoundVolume infers customized = true
-        AppSettings deserialized = SettingsCodec.Deserialize("{\"SoundVolume\":65}");
-        Check.Equal(65, deserialized.SoundVolume);
-        Check.True(deserialized.SoundVolumeCustomized, "Legacy non-default SoundVolume must be preserved as customized");
-
-        // Legacy JSON with untouched default SoundVolume (100) stays uncustomized for smooth upgrade
-        AppSettings legacyDefault = SettingsCodec.Deserialize("{\"SoundVolume\":100}");
-        Check.Equal(100, legacyDefault.SoundVolume);
-        Check.True(!legacyDefault.SoundVolumeCustomized, "Legacy default SoundVolume (100) must remain uncustomized");
-
-        // Explicit SoundVolumeCustomized flag is honored even at 100% or non-100%
-        AppSettings explicit100 = SettingsCodec.Deserialize("{\"SoundVolume\":100,\"SoundVolumeCustomized\":true}");
-        Check.Equal(100, explicit100.SoundVolume);
-        Check.True(explicit100.SoundVolumeCustomized, "Explicitly customized 100% must remain customized");
-
-        AppSettings explicitSynced = SettingsCodec.Deserialize("{\"SoundVolume\":55,\"SoundVolumeCustomized\":false}");
-        Check.Equal(55, explicitSynced.SoundVolume);
-        Check.True(!explicitSynced.SoundVolumeCustomized, "Explicitly uncustomized synced volume must remain uncustomized");
+        Check.Equal(100, new AppSettings().SoundVolume);
 
         // Normalize clamps out of range
         AppSettings clampedLow = SettingsCodec.Normalize(new AppSettings { SoundVolume = -20 });
@@ -280,11 +366,8 @@ public static class SettingsCases
         Check.Equal(100, clampedHigh.SoundVolume);
 
         // Roundtrip
-        AppSettings custom = new AppSettings { SoundVolume = 42, SoundVolumeCustomized = true };
-        string json = SettingsCodec.Serialize(custom);
-        AppSettings roundtrip = SettingsCodec.Deserialize(json);
-        Check.Equal(42, roundtrip.SoundVolume);
-        Check.True(roundtrip.SoundVolumeCustomized, "SoundVolumeCustomized must roundtrip");
+        AppSettings custom = new AppSettings { SoundVolume = 42 };
+        Check.Equal(42, SettingsCodec.Deserialize(SettingsCodec.Serialize(custom)).SoundVolume);
     }
 
     private static void PowerModeSettingsSerializeDeserializeAndNormalize()

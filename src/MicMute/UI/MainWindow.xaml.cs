@@ -44,13 +44,7 @@ public partial class MainWindow : Window
     private bool _hasInitialCentered;
     private double? _osdDurationBeforeEdit;
     private int? _soundVolumeBeforeEdit;
-    private bool? _soundVolumeCustomizedBeforeEdit;
     private int _themeTransitionVersion;
-    private bool _holdToggledActive;
-    private static readonly Regex XClassRegex = new(@"\s+x:Class=""[^""]+""", RegexOptions.Compiled);
-    private static readonly Regex EventAttrRegex = new(
-        @"\s+(Click|MouseLeftButtonDown|SelectionChanged|Checked|Unchecked|ValueChanged|LostFocus|KeyDown|TextChanged)=""[^""]+""",
-        RegexOptions.Compiled);
     private static Dictionary<string, object>? _cachedLightTheme;
     private static Dictionary<string, object>? _cachedDarkTheme;
     private int _updateCheckInFlight;
@@ -63,6 +57,8 @@ public partial class MainWindow : Window
     private DispatcherTimer? _periodicUpdateTimer;
 
     public event EventHandler? TaskbarCreated;
+    /// <summary>Raised with the new version when an automatic check finds an update.</summary>
+    public event EventHandler<string>? UpdateFound;
 
     internal System.Windows.Controls.Button btnStateToggle = null!;
     internal TextBlock tbStatusText = null!;
@@ -76,18 +72,14 @@ public partial class MainWindow : Window
     internal RotateTransform? appMenuChevronRot;
     internal System.Windows.Controls.Primitives.Popup? popupAppMenu;
     internal Border? borderAppMenu;
-    internal ScaleTransform? appMenuScale;
     internal TranslateTransform? appMenuTranslate;
     internal System.Windows.Controls.Button? btnMenuStartupState;
-    internal TextBlock? tbMenuStartupState;
     internal Border? borderMenuStartupBadge;
     internal TextBlock? tbMenuStartupBadge;
     internal System.Windows.Controls.Button? btnMenuSyncAllMics;
-    internal TextBlock? tbMenuSyncAllMics;
     internal Border? borderMenuSyncBadge;
     internal TextBlock? tbMenuSyncBadge;
     internal System.Windows.Controls.Button? btnMenuLockMute;
-    internal TextBlock? tbMenuLockMute;
     internal Border? borderMenuLockBadge;
     internal TextBlock? tbMenuLockBadge;
     internal System.Windows.Controls.Button? btnMenuCheckUpdates;
@@ -110,7 +102,6 @@ public partial class MainWindow : Window
     private long _lastMenuClosedTicks;
     private bool _menuWasOpened;
     private long _lastMenuDismissedByOutsideClickTicks;
-    private bool _isOpenFromTrayActive;
     internal System.Windows.Controls.Button? btnMin;
     internal System.Windows.Controls.Button? btnCls;
     internal System.Windows.Controls.ComboBox cbDevices = null!;
@@ -152,8 +143,6 @@ public partial class MainWindow : Window
     internal Grid? windowScaleHost;
     internal ScaleTransform? rootLayoutScaleTransform;
     internal Border? rootBorder;
-    internal ScaleTransform? rootScaleTransform;
-    internal TranslateTransform? rootTranslateTransform;
     internal System.Windows.Shapes.Rectangle? themeTransitionOverlay;
     internal RotateTransform? themeIconRot;
     internal StackPanel? panelHeroModeChips;
@@ -165,7 +154,7 @@ public partial class MainWindow : Window
     internal TranslateTransform? warningTranslate;
     internal Border? borderModalOverlay;
     internal Border? borderModalCard;
-    internal ScaleTransform? modalCardScale;
+    internal TranslateTransform? modalCardMove;
     internal TextBlock? tbModalTitle;
     internal TextBlock? tbModalMessage;
     internal System.Windows.Controls.Button? btnModalCancel;
@@ -176,7 +165,6 @@ public partial class MainWindow : Window
     private bool _isPointerInteractingWithVolumeSlider;
     private int _warningSequenceId;
     private bool _isTemporaryStatusActive;
-    private int _modalSequenceId;
     private Action? _pendingModalConfirmAction;
 
     private System.Drawing.Icon? _icoSmall;
@@ -186,8 +174,10 @@ public partial class MainWindow : Window
     private HwndSource? _hwndSource;
     private SolidColorBrush? _recordingPulseBrush;
     private bool _isMinimizing;
-    private bool _isRestoring;
-    private int _windowMotionVersion;
+    private bool _isOpeningFromTray;
+    private WindowFade? _fade;
+    /// <summary>The content rises this far into place. It stays inside the 14px margin, so nothing is cut off.</summary>
+    private static readonly Vector ContentOffset = new(0, 8);
     private DipRect? _cachedWindowWorkArea;
 
     private static readonly Geometry IconCheck = Freeze(Geometry.Parse("M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"));
@@ -292,7 +282,7 @@ public partial class MainWindow : Window
         _volumeAudioDebouncer = new DispatcherDebouncer(Dispatcher);
         _audioController = audioController;
         _deviceRefreshCoordinator = new LatestRefreshCoordinator<List<AudioDevice>>(
-            _audioController.GetCaptureDevicesAsync,
+            _audioController.GetDeviceChoicesAsync,
             ApplyDeviceList,
             retryDelay: TimeSpan.FromMilliseconds(500),
             onFailure: ex => AudioController_WarningNotification(this, "Failed to refresh microphones: " + ex.Message),
@@ -322,6 +312,11 @@ public partial class MainWindow : Window
                 ApplyUpdateVisualState(UpdatePhase.UpToDate, $"Up to date (v{currentVer})", "Latest version installed", 100, "Up to date", badgeActive: false, showBanner: false);
                 ShowTemporaryStatus($"Updated to MicMute v{currentVer}!");
             }
+            else if (App.UpdateFailed)
+            {
+                ShowTemporaryStatus("The update could not be installed. MicMute is unchanged.");
+            }
+            if (SettingsManager.TakeLoadWarning() is string loadWarning) ShowTemporaryStatus(loadWarning);
             ScheduleAutomaticUpdateChecks();
         }
     }
@@ -331,8 +326,7 @@ public partial class MainWindow : Window
         if (_contentLoaded) return;
         _contentLoaded = true;
 
-        string localFile = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "MainWindow.xaml");
-        Window root = LoadWindowRoot(localFile);
+        Window root = LoadWindowRoot();
         if (root != null)
         {
             this.Resources = root.Resources;
@@ -350,7 +344,6 @@ public partial class MainWindow : Window
             TextOptions.SetTextFormattingMode(this, TextOptions.GetTextFormattingMode(root));
             TextOptions.SetTextRenderingMode(this, TextOptions.GetTextRenderingMode(root));
             TextOptions.SetTextHintingMode(this, TextOptions.GetTextHintingMode(root));
-            RenderOptions.SetClearTypeHint(this, RenderOptions.GetClearTypeHint(root));
             RenderOptions.SetEdgeMode(this, RenderOptions.GetEdgeMode(root));
             RenderOptions.SetBitmapScalingMode(this, RenderOptions.GetBitmapScalingMode(root));
 
@@ -367,18 +360,14 @@ public partial class MainWindow : Window
             appMenuChevronRot = root.FindName("appMenuChevronRot") as RotateTransform;
             popupAppMenu = root.FindName("popupAppMenu") as System.Windows.Controls.Primitives.Popup;
             borderAppMenu = root.FindName("borderAppMenu") as Border;
-            appMenuScale = root.FindName("appMenuScale") as ScaleTransform;
             appMenuTranslate = root.FindName("appMenuTranslate") as TranslateTransform;
             btnMenuStartupState = root.FindName("btnMenuStartupState") as System.Windows.Controls.Button;
-            tbMenuStartupState = root.FindName("tbMenuStartupState") as TextBlock;
             borderMenuStartupBadge = root.FindName("borderMenuStartupBadge") as Border;
             tbMenuStartupBadge = root.FindName("tbMenuStartupBadge") as TextBlock;
             btnMenuSyncAllMics = root.FindName("btnMenuSyncAllMics") as System.Windows.Controls.Button;
-            tbMenuSyncAllMics = root.FindName("tbMenuSyncAllMics") as TextBlock;
             borderMenuSyncBadge = root.FindName("borderMenuSyncBadge") as Border;
             tbMenuSyncBadge = root.FindName("tbMenuSyncBadge") as TextBlock;
             btnMenuLockMute = root.FindName("btnMenuLockMute") as System.Windows.Controls.Button;
-            tbMenuLockMute = root.FindName("tbMenuLockMute") as TextBlock;
             borderMenuLockBadge = root.FindName("borderMenuLockBadge") as Border;
             tbMenuLockBadge = root.FindName("tbMenuLockBadge") as TextBlock;
             btnMenuCheckUpdates = root.FindName("btnMenuCheckUpdates") as System.Windows.Controls.Button;
@@ -518,8 +507,6 @@ public partial class MainWindow : Window
                 windowScaleHost.LayoutTransform = rootLayoutScaleTransform;
             }
             rootBorder = root.FindName("rootBorder") as Border;
-            rootScaleTransform = root.FindName("rootScaleTransform") as ScaleTransform;
-            rootTranslateTransform = root.FindName("rootTranslateTransform") as TranslateTransform;
             themeTransitionOverlay = root.FindName("themeTransitionOverlay") as System.Windows.Shapes.Rectangle;
             themeIconRot = root.FindName("themeIconRot") as RotateTransform;
             panelHeroModeChips = root.FindName("panelHeroModeChips") as StackPanel;
@@ -534,7 +521,7 @@ public partial class MainWindow : Window
             warningTranslate = root.FindName("warningTranslate") as TranslateTransform;
             borderModalOverlay = root.FindName("borderModalOverlay") as Border;
             borderModalCard = root.FindName("borderModalCard") as Border;
-            modalCardScale = root.FindName("modalCardScale") as ScaleTransform;
+            modalCardMove = root.FindName("modalCardMove") as TranslateTransform;
             tbModalTitle = root.FindName("tbModalTitle") as TextBlock;
             tbModalMessage = root.FindName("tbModalMessage") as TextBlock;
             btnModalCancel = root.FindName("btnModalCancel") as System.Windows.Controls.Button;
@@ -598,6 +585,7 @@ public partial class MainWindow : Window
             root.Content = null;
             root.Resources = new ResourceDictionary();
             this.Content = content;
+            if (rootBorder != null) _fade = new WindowFade(this, rootBorder, contentScrollViewer);
             try { root.Close(); } catch { }
         }
 
@@ -730,9 +718,7 @@ public partial class MainWindow : Window
             };
             txtSoundVolume.GotFocus += (s, e) =>
             {
-                AppSettings current = SettingsManager.Load();
-                _soundVolumeBeforeEdit = current.SoundVolume;
-                _soundVolumeCustomizedBeforeEdit = current.SoundVolumeCustomized;
+                _soundVolumeBeforeEdit = SettingsManager.Load().SoundVolume;
             };
             txtSoundVolume.LostFocus += TxtSoundVolume_LostFocus;
             txtSoundVolume.KeyDown += TxtSoundVolume_KeyDown;
@@ -774,27 +760,14 @@ public partial class MainWindow : Window
         };
     }
 
-    internal static Window LoadWindowRoot(string localFile)
+    // XAML can start programs, so only the copy built into the exe is ever loaded, never a file next to it.
+    private static Window LoadWindowRoot()
     {
-        if (File.Exists(localFile))
-        {
-            try { return ParseWindowRoot(File.ReadAllText(localFile)); }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Trace.WriteLine("Ignoring invalid loose MainWindow.xaml: " + ex);
-            }
-        }
-
         using Stream stream = typeof(MainWindow).Assembly.GetManifestResourceStream("MicMute.MainWindow.xaml")
             ?? throw new FileNotFoundException("Embedded MainWindow.xaml was not found.");
         using StreamReader reader = new(stream);
-        return ParseWindowRoot(reader.ReadToEnd());
-    }
-
-    private static Window ParseWindowRoot(string xaml)
-    {
-        xaml = XClassRegex.Replace(xaml, "");
-        xaml = EventAttrRegex.Replace(xaml, "");
+        string xaml = Regex.Replace(reader.ReadToEnd(), @"\s+x:Class=""[^""]+""", "");
+        xaml = Regex.Replace(xaml, @"\s+(Click|MouseLeftButtonDown|SelectionChanged|Checked|Unchecked|ValueChanged|LostFocus|KeyDown|TextChanged)=""[^""]+""", "");
         Window root = (Window)XamlReader.Parse(xaml);
         bool valid = root.FindName("btnStateToggle") is System.Windows.Controls.Button
             && root.FindName("tbStatusText") is TextBlock
@@ -1100,11 +1073,10 @@ public partial class MainWindow : Window
             }
             else if (command == SC_RESTORE)
             {
-                if (!_isRestoring && WindowState == WindowState.Minimized)
+                if (WindowState == WindowState.Minimized)
                 {
                     handled = true;
-                    this.WindowState = WindowState.Normal;
-                    PlayRestoreAnimation();
+                    this.WindowState = WindowState.Normal; // MainWindow_StateChanged fades it in
                     return IntPtr.Zero;
                 }
             }
@@ -1112,14 +1084,13 @@ public partial class MainWindow : Window
         else if (msg == WM_SHOWME)
         {
             bool wasHiddenOrMin = !this.IsVisible || this.WindowState == WindowState.Minimized;
-            if (wasHiddenOrMin && !_isRestoring && !_isOpenFromTrayActive)
+            if (wasHiddenOrMin)
             {
                 PlayOpenFromTrayAnimation();
             }
             else
             {
-                if (!this.IsVisible) this.Show();
-                if (this.WindowState == WindowState.Minimized) this.WindowState = WindowState.Normal;
+                CancelMinimize();
                 CenterOnScreen();
                 this.Activate();
                 this.Focus();
@@ -1182,32 +1153,18 @@ public partial class MainWindow : Window
             {
                 cbSoundFeedback.IsChecked = appSettings.PlaySoundFeedback;
             }
-            int effectiveSoundVolume = appSettings.SoundVolume;
-            if (!appSettings.SoundVolumeCustomized)
-            {
-                effectiveSoundVolume = _audioController.GetDefaultOutputVolumePercent(appSettings.SoundVolume);
-                if (effectiveSoundVolume != appSettings.SoundVolume)
-                {
-                    appSettings = appSettings with
-                    {
-                        SoundVolume = effectiveSoundVolume,
-                        SoundVolumeCustomized = false
-                    };
-                    SettingsManager.Save(appSettings);
-                }
-            }
             if (sliderSoundVolume != null)
             {
                 sliderSoundVolume.Minimum = UiBehavior.MinimumSoundVolume;
                 sliderSoundVolume.Maximum = UiBehavior.MaximumSoundVolume;
-                sliderSoundVolume.Value = effectiveSoundVolume;
+                sliderSoundVolume.Value = appSettings.SoundVolume;
             }
             if (txtSoundVolume != null)
             {
-                txtSoundVolume.Text = UiBehavior.FormatSoundVolume(effectiveSoundVolume);
+                txtSoundVolume.Text = UiBehavior.FormatSoundVolume(appSettings.SoundVolume);
             }
             UpdateSoundVolumeUiState(appSettings.PlaySoundFeedback);
-            AudioFeedback.SetVolume(effectiveSoundVolume);
+            AudioFeedback.SetVolume(appSettings.SoundVolume);
             SetLightMode(appSettings.LightMode);
             DisplayHotkey(appSettings.Hotkey, appSettings.HotkeyModifiers);
             UpdatePowerModeUi(appSettings);
@@ -1236,7 +1193,7 @@ public partial class MainWindow : Window
         _audioController.SetTargetDevice(settings.SelectedDeviceId);
         StartupManager.SetStartup(settings.RunOnStartup, settings.RunAsAdmin);
         AdminManager.SetRunAsAdmin(settings.RunAsAdmin);
-        _holdToggledActive = false;
+        _audioController.EndHold();
         _hotkeyManager?.Unregister();
         if (!RegisterGlobalHotkey(settings.Hotkey, settings.HotkeyModifiers))
             throw new InvalidOperationException("The shortcut could not be configured. Choose a different key.");
@@ -1261,15 +1218,6 @@ public partial class MainWindow : Window
             tbHotkeySubtitle.Text = settings.HoldKeyMode ? "Hold key to toggle" : "Global toggle hotkey";
         }
         UpdateOsdPositionUi(settings.OsdPosition);
-        if (tbMenuStartupState != null)
-        {
-            tbMenuStartupState.Text = settings.StartupMuteMode switch
-            {
-                1 => "Startup: Always Muted",
-                2 => "Startup: Always Live",
-                _ => "Startup: Keep Last"
-            };
-        }
         if (tbMenuStartupBadge != null)
         {
             tbMenuStartupBadge.Text = settings.StartupMuteMode switch
@@ -1281,25 +1229,20 @@ public partial class MainWindow : Window
         }
         StyleMenuBadge(borderMenuStartupBadge, tbMenuStartupBadge, settings.StartupMuteMode != 0);
 
-        if (tbMenuSyncAllMics != null)
-        {
-            tbMenuSyncAllMics.Text = settings.SyncAllMicrophones ? "Sync All Mics: On" : "Sync All Mics: Off";
-        }
         if (tbMenuSyncBadge != null)
         {
             tbMenuSyncBadge.Text = settings.SyncAllMicrophones ? "ON" : "OFF";
         }
         StyleMenuBadge(borderMenuSyncBadge, tbMenuSyncBadge, settings.SyncAllMicrophones);
 
-        if (tbMenuLockMute != null)
-        {
-            tbMenuLockMute.Text = settings.LockMuteState ? "Mute Lock: On" : "Mute Lock: Off";
-        }
         if (tbMenuLockBadge != null)
         {
             tbMenuLockBadge.Text = settings.LockMuteState ? "ON" : "OFF";
         }
         StyleMenuBadge(borderMenuLockBadge, tbMenuLockBadge, settings.LockMuteState);
+        SetMenuItemName(btnMenuStartupState, "Microphone state at startup", tbMenuStartupBadge);
+        SetMenuItemName(btnMenuSyncAllMics, "Sync all microphones", tbMenuSyncBadge);
+        SetMenuItemName(btnMenuLockMute, "Mute Lock", tbMenuLockBadge);
         UpdateHeroModeChips(settings);
     }
 
@@ -1320,6 +1263,11 @@ public partial class MainWindow : Window
         if (chipMuteLock != null) chipMuteLock.Visibility = showLock ? Visibility.Visible : Visibility.Collapsed;
         if (chipSyncAllMics != null) chipSyncAllMics.Visibility = showSync ? Visibility.Visible : Visibility.Collapsed;
         if (panelHeroModeChips != null) panelHeroModeChips.Visibility = (showLock || showSync) ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static void SetMenuItemName(System.Windows.Controls.Button? item, string label, TextBlock? badge)
+    {
+        if (item != null) System.Windows.Automation.AutomationProperties.SetName(item, $"{label}: {badge?.Text}");
     }
 
     private static void StyleMenuBadge(Border? border, TextBlock? text, bool isActive)
@@ -1398,21 +1346,6 @@ public partial class MainWindow : Window
                 rootLayoutScaleTransform.ScaleY = clampedScale;
         }
 
-        // Display text formatting pre-snaps glyphs to unscaled 1.0 pixel boundaries before
-        // PopupRoot scales them, causing blurry text on adaptively scaled laptop displays.
-        // Switch popup text formatting to Ideal+Auto whenever the window is scaled below 1.0.
-        bool isScaled = clampedScale < 0.999;
-        TextFormattingMode targetFormatting = isScaled ? TextFormattingMode.Ideal : TextFormattingMode.Display;
-        TextRenderingMode targetRendering = isScaled ? TextRenderingMode.Auto : TextRenderingMode.ClearType;
-        if (this.Resources["PopupTextFormattingMode"] is not TextFormattingMode curFmt || curFmt != targetFormatting)
-        {
-            this.Resources["PopupTextFormattingMode"] = targetFormatting;
-        }
-        if (this.Resources["PopupTextRenderingMode"] is not TextRenderingMode curRnd || curRnd != targetRendering)
-        {
-            this.Resources["PopupTextRenderingMode"] = targetRendering;
-        }
-
         if (changed)
         {
             windowScaleHost?.InvalidateMeasure();
@@ -1461,84 +1394,29 @@ public partial class MainWindow : Window
         }
     }
 
-    private int _deviceDropDownAnimVersion;
-
     private void CbDevices_DropDownOpened(object? sender, EventArgs e)
     {
-        if (cbDevices?.Template == null) return;
-        var ddBorder = cbDevices.Template.FindName("dropDownBorder", cbDevices) as Border;
-        if (ddBorder == null) return;
+        if (cbDevices?.Template?.FindName("dropDownBorder", cbDevices) is not Border list) return;
+        var move = cbDevices.Template.FindName("dropDownTranslate", cbDevices) as TranslateTransform;
+        bool animate = IsLoaded && IsVisible;
+        UiMotion.Stop(list, UIElement.OpacityProperty, animate ? 0.0 : 1.0);
+        UiMotion.Stop(move, TranslateTransform.YProperty, animate ? -6.0 : 0.0);
+        if (!animate) return;
 
-        int version = ++_deviceDropDownAnimVersion;
-        var ddScale = cbDevices.Template.FindName("dropDownScale", cbDevices) as ScaleTransform;
-        var ddTrans = cbDevices.Template.FindName("dropDownTranslate", cbDevices) as TranslateTransform;
-
-        if (!IsLoaded || !IsVisible)
-        {
-            ddBorder.BeginAnimation(UIElement.OpacityProperty, null);
-            ddBorder.Opacity = 1.0;
-            if (ddScale != null) ddScale.ScaleY = 1.0;
-            if (ddTrans != null) ddTrans.Y = 0.0;
-            return;
-        }
-
-        // Shadow is pre-cached on its own static sibling Border in XAML; keep text live & crisp
-        ddBorder.BeginAnimation(UIElement.OpacityProperty, null);
-        ddBorder.Opacity = 0.0;
-        if (ddTrans != null)
-        {
-            ddTrans.BeginAnimation(TranslateTransform.YProperty, null);
-            ddTrans.Y = -5.0;
-        }
-        if (ddScale != null)
-        {
-            ddScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-            ddScale.ScaleY = 0.97;
-        }
-
+        // The popup window needs one pass to appear; start once its contents are drawn.
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
         {
-            if (_isDisposed || version != _deviceDropDownAnimVersion || cbDevices == null || !cbDevices.IsDropDownOpen) return;
-
-            DoubleAnimation fadeIn = new DoubleAnimation(0.0, 1.0, UiMotion.Fast) { EasingFunction = UiMotion.Decelerate };
-            fadeIn.Completed += (_, _) =>
-            {
-                if (version != _deviceDropDownAnimVersion) return;
-                ddBorder.BeginAnimation(UIElement.OpacityProperty, null);
-                ddBorder.Opacity = 1.0;
-                if (ddTrans != null)
-                {
-                    ddTrans.BeginAnimation(TranslateTransform.YProperty, null);
-                    ddTrans.Y = 0.0;
-                }
-                if (ddScale != null)
-                {
-                    ddScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                    ddScale.ScaleY = 1.0;
-                }
-            };
-            ddBorder.BeginAnimation(UIElement.OpacityProperty, fadeIn);
-
-            if (ddTrans != null)
-            {
-                ddTrans.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-5.0, 0.0, UiMotion.Fast) { EasingFunction = UiMotion.Decelerate });
-            }
-            if (ddScale != null)
-            {
-                ddScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.97, 1.0, UiMotion.Fast) { EasingFunction = UiMotion.Decelerate });
-            }
+            UiMotion.To(list, UIElement.OpacityProperty, 1.0, UiMotion.Normal);
+            UiMotion.To(move, TranslateTransform.YProperty, 0.0, UiMotion.Normal);
         }));
     }
 
     private void CbDevices_DropDownClosed(object? sender, EventArgs e)
     {
-        _deviceDropDownAnimVersion++;
-        if (_pendingDeviceList != null)
-        {
-            var pending = _pendingDeviceList;
-            _pendingDeviceList = null;
-            ApplyDeviceList(pending);
-        }
+        if (_pendingDeviceList == null) return;
+        var pending = _pendingDeviceList;
+        _pendingDeviceList = null;
+        ApplyDeviceList(pending);
     }
 
     private void ApplyDeviceList(List<AudioDevice> captureDevices)
@@ -1563,7 +1441,14 @@ public partial class MainWindow : Window
                 }
 
                 string? currentTargetId = _audioController.CurrentDeviceId;
-                if (string.IsNullOrEmpty(currentTargetId))
+                AudioDevice? followDefault = string.IsNullOrEmpty(SettingsManager.Load().SelectedDeviceId)
+                    ? (cbDevices.ItemsSource as IEnumerable<AudioDevice>)?.FirstOrDefault(d => d.Id.Length == 0)
+                    : null;
+                if (!string.IsNullOrEmpty(currentTargetId) && followDefault != null)
+                {
+                    if (!ReferenceEquals(cbDevices.SelectedItem, followDefault)) cbDevices.SelectedItem = followDefault;
+                }
+                else if (string.IsNullOrEmpty(currentTargetId))
                 {
                     if (cbDevices.SelectedItem != null)
                     {
@@ -1620,12 +1505,6 @@ public partial class MainWindow : Window
     private void BtnStateToggle_Click(object sender, RoutedEventArgs e)
     {
         DiagnosticLogger.LogUi("Mute button clicked in UI");
-        _holdToggledActive = false;
-        if (string.IsNullOrEmpty(_audioController.CurrentDeviceId))
-        {
-            _audioController.ForceUpdateActiveDevice();
-            RefreshDeviceList();
-        }
         _audioController.ToggleMute();
     }
 
@@ -1665,6 +1544,7 @@ public partial class MainWindow : Window
         {
             _lastDisplayedMuteState = null;
             btnStateToggle.Tag = "Unavailable";
+            System.Windows.Automation.AutomationProperties.SetName(btnStateToggle, "No microphone");
             tbStatusText.Text = "NO MICROPHONE";
             tbStatusText.SetResourceReference(TextBlock.ForegroundProperty, "TextDimBrush");
             if (dotStatus != null) dotStatus.Fill = (System.Windows.Media.Brush)FindResource("TextDimBrush");
@@ -1684,6 +1564,7 @@ public partial class MainWindow : Window
         _lastDisplayedMuteState = isMuted;
 
         btnStateToggle.Tag = isMuted ? "Muted" : "Active";
+        System.Windows.Automation.AutomationProperties.SetName(btnStateToggle, isMuted ? "Microphone is muted. Unmute" : "Microphone is live. Mute");
         tbStatusText.Text = isMuted ? "MICROPHONE MUTED" : "MICROPHONE LIVE";
 
         if (isMuted)
@@ -1721,19 +1602,9 @@ public partial class MainWindow : Window
             }
         }
 
-        if (stateFlipped && borderStatusCapsule != null && IsLoaded && IsVisible)
+        if (stateFlipped && IsLoaded && IsVisible)
         {
-            borderStatusCapsule.BeginAnimation(UIElement.OpacityProperty, null);
-            DoubleAnimation pulse = new DoubleAnimation(0.76, 1.0, TimeSpan.FromMilliseconds(140))
-            {
-                EasingFunction = UiMotion.Decelerate
-            };
-            pulse.Completed += (_, _) =>
-            {
-                borderStatusCapsule.BeginAnimation(UIElement.OpacityProperty, null);
-                borderStatusCapsule.Opacity = 1.0;
-            };
-            borderStatusCapsule.BeginAnimation(UIElement.OpacityProperty, pulse);
+            UiMotion.To(borderStatusCapsule, UIElement.OpacityProperty, 1.0, UiMotion.Normal, from: 0.7);
         }
     }
 
@@ -1792,26 +1663,16 @@ public partial class MainWindow : Window
         });
     }
 
-    internal void ClearHoldToggleState() => _holdToggledActive = false;
-
     private void HotkeyManager_HotkeyPressed()
     {
         bool holdMode = SettingsManager.Load().HoldKeyMode;
-        _holdToggledActive = holdMode;
-        DiagnosticLogger.LogHotkey(holdMode ? "Hold shortcut pressed -> Toggling mute" : "Global shortcut key triggered -> Toggling mute");
-        _audioController.ToggleMute();
+        DiagnosticLogger.LogHotkey(holdMode ? "Hold shortcut pressed -> Flipping mute until release" : "Global shortcut key triggered -> Toggling mute");
+        if (holdMode) _audioController.BeginHold();
+        else _audioController.ToggleMute();
     }
 
-    private void HotkeyManager_HotkeyReleased()
-    {
-        if (!_holdToggledActive) return;
-        _holdToggledActive = false;
-        if (SettingsManager.Load().HoldKeyMode)
-        {
-            DiagnosticLogger.LogHotkey("Hold shortcut released -> Reverting mute");
-            _audioController.ToggleMute();
-        }
-    }
+    // Harmless outside Hold mode: there is nothing to restore then.
+    private void HotkeyManager_HotkeyReleased() => _audioController.EndHold();
 
     private static T? FindVisualParent<T>(DependencyObject? child) where T : DependencyObject
     {
@@ -1855,7 +1716,7 @@ public partial class MainWindow : Window
             if (mouseKey.HasValue)
             {
                 e.Handled = true;
-                StopRecordingHotkey(success: true, mouseKey.Value, System.Windows.Input.Keyboard.Modifiers);
+                StopRecordingHotkey(success: true, mouseKey.Value, UiBehavior.WithWindowsKey(System.Windows.Input.Keyboard.Modifiers, System.Windows.Input.Keyboard.IsKeyDown));
                 return;
             }
             DependencyObject? dep = e.OriginalSource as DependencyObject;
@@ -1943,7 +1804,8 @@ public partial class MainWindow : Window
 
         if (popupAppMenu.IsOpen)
         {
-            CloseAppMenuAnimated();
+            if (_isClosingAppMenu) RevealAppMenu(); // clicked again while it was still leaving
+            else CloseAppMenuAnimated();
             return;
         }
 
@@ -2001,58 +1863,19 @@ public partial class MainWindow : Window
             btnSettingsToggle.Tag = isOpen ? "Open" : null;
         }
         AnimateSettingsGear(isHovered: btnSettingsToggle?.IsMouseOver == true, isOpen: isOpen, isStateToggle: true);
-
-        if (settingsChevronRot != null)
-        {
-            double targetChevron = isOpen ? 180.0 : 0.0;
-            if (IsLoaded && IsVisible)
-            {
-                DoubleAnimation chevAnim = new DoubleAnimation(targetChevron, UiMotion.Standard)
-                {
-                    EasingFunction = UiMotion.Decelerate
-                };
-                settingsChevronRot.BeginAnimation(RotateTransform.AngleProperty, chevAnim);
-            }
-            else
-            {
-                settingsChevronRot.BeginAnimation(RotateTransform.AngleProperty, null);
-                settingsChevronRot.Angle = targetChevron;
-            }
-        }
+        UiMotion.To(settingsChevronRot, RotateTransform.AngleProperty, isOpen ? 180.0 : 0.0, UiMotion.Normal, animate: IsLoaded && IsVisible);
     }
 
     private void AnimateSettingsGear(bool isHovered, bool isOpen, bool isStateToggle = false)
     {
-        if (settingsGearRot == null) return;
-
-        double targetAngle = (isOpen, isHovered) switch
-        {
-            (true, true) => 225.0,
-            (true, false) => 180.0,
-            (false, true) => 45.0,
-            (false, false) => 0.0
-        };
-
-        if (IsLoaded && IsVisible)
-        {
-            Duration dur = isStateToggle ? UiMotion.Emphasized : UiMotion.Standard;
-            DoubleAnimation gearAnim = new DoubleAnimation(targetAngle, dur)
-            {
-                EasingFunction = UiMotion.Decelerate
-            };
-            settingsGearRot.BeginAnimation(RotateTransform.AngleProperty, gearAnim);
-        }
-        else
-        {
-            settingsGearRot.BeginAnimation(RotateTransform.AngleProperty, null);
-            settingsGearRot.Angle = targetAngle;
-        }
+        double angle = (isOpen ? 180.0 : 0.0) + (isHovered ? 45.0 : 0.0);
+        UiMotion.To(settingsGearRot, RotateTransform.AngleProperty, angle, isStateToggle ? UiMotion.Slow : UiMotion.Normal, animate: IsLoaded && IsVisible);
     }
 
     public void BtnHotkeyMode_Click(object sender, RoutedEventArgs e)
     {
         if (_isReloadingSettings) return;
-        _holdToggledActive = false;
+        _audioController.EndHold();
         AppSettings current = SettingsManager.Load();
         AppSettings updated = current with { HoldKeyMode = !current.HoldKeyMode };
         SettingsManager.Save(updated);
@@ -2064,148 +1887,47 @@ public partial class MainWindow : Window
 
     private bool _isClosingAppMenu;
 
-    private int _appMenuAnimVersion;
-
     private void CloseAppMenuAnimated(bool immediate = false)
     {
         if (popupAppMenu == null || !popupAppMenu.IsOpen) return;
-
-        int version = ++_appMenuAnimVersion;
-        if (immediate || !IsLoaded || !IsVisible || borderAppMenu == null)
+        bool animate = !immediate && IsLoaded && IsVisible;
+        _isClosingAppMenu = animate;
+        TurnAppMenuChevron(isOpen: false, animate);
+        UiMotion.To(appMenuTranslate, TranslateTransform.YProperty, -4.0, UiMotion.Quick, animate, leaving: true);
+        UiMotion.To(borderAppMenu, UIElement.OpacityProperty, 0.0, UiMotion.Quick, animate, leaving: true, finished: () =>
         {
             _isClosingAppMenu = false;
             popupAppMenu.IsOpen = false;
-            return;
-        }
-
-        if (_isClosingAppMenu) return;
-        _isClosingAppMenu = true;
-
-        if (appMenuChevronRot != null)
-        {
-            appMenuChevronRot.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0.0, UiMotion.Standard)
-            {
-                EasingFunction = UiMotion.Decelerate
-            });
-        }
-
-        Duration dur = new Duration(TimeSpan.FromMilliseconds(105));
-        DoubleAnimation fadeOut = new DoubleAnimation(borderAppMenu.Opacity, 0.0, dur)
-        {
-            EasingFunction = UiMotion.Accelerate
-        };
-        fadeOut.Completed += (_, _) =>
-        {
-            if (version != _appMenuAnimVersion) return;
-            _isClosingAppMenu = false;
-            if (popupAppMenu != null && popupAppMenu.IsOpen)
-            {
-                popupAppMenu.IsOpen = false;
-            }
-            borderAppMenu.BeginAnimation(UIElement.OpacityProperty, null);
-            borderAppMenu.Opacity = 1.0;
-        };
-        borderAppMenu.BeginAnimation(UIElement.OpacityProperty, fadeOut);
-        if (appMenuTranslate != null)
-        {
-            appMenuTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(appMenuTranslate.Y, -4.0, dur)
-            {
-                EasingFunction = UiMotion.Accelerate
-            });
-        }
-        if (appMenuScale != null)
-        {
-            appMenuScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(appMenuScale.ScaleY, 0.97, dur)
-            {
-                EasingFunction = UiMotion.Accelerate
-            });
-        }
+        });
     }
 
     private void AnimateAppMenuOpenState(bool isOpen)
     {
-        int version = ++_appMenuAnimVersion;
-        if (appMenuChevronRot != null)
+        bool animate = IsLoaded && IsVisible;
+        _isClosingAppMenu = false;
+        TurnAppMenuChevron(isOpen, animate);
+        if (!isOpen) return;
+
+        UiMotion.Stop(borderAppMenu, UIElement.OpacityProperty, animate ? 0.0 : 1.0);
+        UiMotion.Stop(appMenuTranslate, TranslateTransform.YProperty, animate ? -6.0 : 0.0);
+        if (!animate) return;
+        // The popup window needs one pass to appear; start once its contents are drawn.
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
         {
-            DoubleAnimation chevAnim = new DoubleAnimation(isOpen ? 180.0 : 0.0, UiMotion.Standard)
-            {
-                EasingFunction = UiMotion.Decelerate
-            };
-            appMenuChevronRot.BeginAnimation(RotateTransform.AngleProperty, chevAnim);
-        }
-
-        if (isOpen && borderAppMenu != null)
-        {
-            _isClosingAppMenu = false;
-            if (!IsLoaded || !IsVisible)
-            {
-                borderAppMenu.BeginAnimation(UIElement.OpacityProperty, null);
-                borderAppMenu.Opacity = 1.0;
-                if (appMenuTranslate != null) appMenuTranslate.Y = 0.0;
-                if (appMenuScale != null) appMenuScale.ScaleY = 1.0;
-                return;
-            }
-
-            // Hold initial state at Opacity=0 while PopupRoot completes its HWND mapping pass
-            borderAppMenu.BeginAnimation(UIElement.OpacityProperty, null);
-            borderAppMenu.Opacity = 0.0;
-            if (appMenuTranslate != null)
-            {
-                appMenuTranslate.BeginAnimation(TranslateTransform.YProperty, null);
-                appMenuTranslate.Y = -5.0;
-            }
-            if (appMenuScale != null)
-            {
-                appMenuScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                appMenuScale.ScaleY = 0.97;
-            }
-
-            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
-            {
-                if (_isDisposed || version != _appMenuAnimVersion || _isClosingAppMenu || popupAppMenu == null || !popupAppMenu.IsOpen)
-                {
-                    return;
-                }
-
-                IEasingFunction ease = UiMotion.Decelerate;
-                Duration dur = UiMotion.Fast;
-
-                DoubleAnimation fadeIn = new DoubleAnimation(0.0, 1.0, dur) { EasingFunction = ease };
-                fadeIn.Completed += (_, _) =>
-                {
-                    if (version == _appMenuAnimVersion && !_isClosingAppMenu)
-                    {
-                        borderAppMenu.BeginAnimation(UIElement.OpacityProperty, null);
-                        borderAppMenu.Opacity = 1.0;
-                        if (appMenuTranslate != null)
-                        {
-                            appMenuTranslate.BeginAnimation(TranslateTransform.YProperty, null);
-                            appMenuTranslate.Y = 0.0;
-                        }
-                        if (appMenuScale != null)
-                        {
-                            appMenuScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                            appMenuScale.ScaleY = 1.0;
-                        }
-                    }
-                };
-                borderAppMenu.BeginAnimation(UIElement.OpacityProperty, fadeIn);
-
-                if (appMenuTranslate != null)
-                {
-                    appMenuTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-5.0, 0.0, dur) { EasingFunction = ease });
-                }
-                if (appMenuScale != null)
-                {
-                    appMenuScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.97, 1.0, dur) { EasingFunction = ease });
-                }
-            }));
-        }
-        else if (!isOpen)
-        {
-            _isClosingAppMenu = false;
-        }
+            if (!_isDisposed && popupAppMenu?.IsOpen == true && !_isClosingAppMenu) RevealAppMenu();
+        }));
     }
+
+    private void RevealAppMenu()
+    {
+        _isClosingAppMenu = false;
+        TurnAppMenuChevron(isOpen: true, animate: true);
+        UiMotion.To(borderAppMenu, UIElement.OpacityProperty, 1.0, UiMotion.Normal);
+        UiMotion.To(appMenuTranslate, TranslateTransform.YProperty, 0.0, UiMotion.Normal);
+    }
+
+    private void TurnAppMenuChevron(bool isOpen, bool animate) =>
+        UiMotion.To(appMenuChevronRot, RotateTransform.AngleProperty, isOpen ? 180.0 : 0.0, UiMotion.Normal, animate);
 
     public void BtnMenuStartupState_Click(object sender, RoutedEventArgs e)
     {
@@ -2272,7 +1994,8 @@ public partial class MainWindow : Window
                 await Task.Delay(TimeSpan.FromSeconds(3), ct).ConfigureAwait(false);
                 if (!_isDisposed && !ct.IsCancellationRequested)
                 {
-                    await CheckAndAutoUpdateAsync(isAutomatic: true, ct).ConfigureAwait(false);
+                    UpdateManager.DeleteAbandonedStages();
+                    await CheckForUpdatesAsync(isAutomatic: true, ct).ConfigureAwait(false);
                 }
             }
             catch (OperationCanceledException)
@@ -2292,7 +2015,7 @@ public partial class MainWindow : Window
     {
         if (!_isDisposed && _updateCts != null && !_updateCts.IsCancellationRequested)
         {
-            _ = CheckAndAutoUpdateAsync(isAutomatic: true, _updateCts.Token);
+            _ = CheckForUpdatesAsync(isAutomatic: true, _updateCts.Token);
         }
     }
 
@@ -2311,6 +2034,12 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (_updatePhase == UpdatePhase.Available && _pendingUpdateInfo != null)
+        {
+            OfferPendingUpdate();
+            return;
+        }
+
         ShowTemporaryStatus("Checking GitHub for updates...");
         _manualCheckRequested = true;
         ApplyUpdateVisualState(
@@ -2325,7 +2054,7 @@ public partial class MainWindow : Window
         if (System.Windows.Application.Current != null)
         {
             _updateCts ??= new CancellationTokenSource();
-            _ = CheckAndAutoUpdateAsync(isAutomatic: false, _updateCts.Token);
+            _ = CheckForUpdatesAsync(isAutomatic: false, _updateCts.Token);
         }
     }
 
@@ -2347,20 +2076,14 @@ public partial class MainWindow : Window
         {
             bool showDot = isBusy || phase == UpdatePhase.Available;
             dotTitleUpdate.Visibility = showDot ? Visibility.Visible : Visibility.Collapsed;
-            dotTitleUpdate.BeginAnimation(UIElement.OpacityProperty, null);
+            UiMotion.Stop(dotTitleUpdate, UIElement.OpacityProperty, 1.0);
             if (isBusy && IsLoaded && IsVisible)
             {
-                var pulse = new DoubleAnimation(1.0, 0.35, TimeSpan.FromMilliseconds(650))
+                UiMotion.Loop(dotTitleUpdate, UIElement.OpacityProperty, new DoubleAnimation(1.0, 0.35, TimeSpan.FromMilliseconds(650))
                 {
                     AutoReverse = true,
-                    RepeatBehavior = RepeatBehavior.Forever,
                     EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
-                };
-                dotTitleUpdate.BeginAnimation(UIElement.OpacityProperty, pulse);
-            }
-            else
-            {
-                dotTitleUpdate.Opacity = 1.0;
+                });
             }
         }
 
@@ -2407,8 +2130,8 @@ public partial class MainWindow : Window
             }
         }
 
-        SetSpinAnimation(menuUpdateIconRot, isBusy && IsLoaded && IsVisible);
-        SetSpinAnimation(updateBannerIconRot, isBusy && showBanner && IsLoaded && IsVisible);
+        Spin(menuUpdateIconRot, isBusy && IsLoaded && IsVisible);
+        Spin(updateBannerIconRot, isBusy && showBanner && IsLoaded && IsVisible);
 
         // 3. Inline progress banner
         if (borderUpdateBanner != null)
@@ -2431,8 +2154,7 @@ public partial class MainWindow : Window
         if (borderUpdateProgressFill != null && borderUpdateProgressTrack != null)
         {
             double trackWidth = borderUpdateProgressTrack.ActualWidth > 0 ? borderUpdateProgressTrack.ActualWidth : 356.0;
-            updateProgressIndeterminateTrans?.BeginAnimation(TranslateTransform.XProperty, null);
-            if (updateProgressIndeterminateTrans != null) updateProgressIndeterminateTrans.X = 0;
+            UiMotion.Stop(updateProgressIndeterminateTrans, TranslateTransform.XProperty, 0.0);
 
             if (percent >= 0)
             {
@@ -2443,14 +2165,12 @@ public partial class MainWindow : Window
             {
                 double barWidth = Math.Max(48.0, trackWidth * 0.30);
                 borderUpdateProgressFill.Width = barWidth;
-                if (updateProgressIndeterminateTrans != null && IsLoaded && IsVisible)
+                if (IsLoaded && IsVisible)
                 {
-                    var slide = new DoubleAnimation(-barWidth, trackWidth, TimeSpan.FromMilliseconds(1100))
+                    UiMotion.Loop(updateProgressIndeterminateTrans, TranslateTransform.XProperty, new DoubleAnimation(-barWidth, trackWidth, TimeSpan.FromMilliseconds(1100))
                     {
-                        RepeatBehavior = RepeatBehavior.Forever,
                         EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
-                    };
-                    updateProgressIndeterminateTrans.BeginAnimation(TranslateTransform.XProperty, slide);
+                    });
                 }
             }
             else
@@ -2460,42 +2180,23 @@ public partial class MainWindow : Window
         }
     }
 
-    private static void SetSpinAnimation(RotateTransform? rot, bool active)
+    private static void Spin(RotateTransform? icon, bool active)
     {
-        if (rot == null) return;
-        rot.BeginAnimation(RotateTransform.AngleProperty, null);
-        if (active)
-        {
-            var spin = new DoubleAnimation(0, 360, TimeSpan.FromMilliseconds(950))
-            {
-                RepeatBehavior = RepeatBehavior.Forever
-            };
-            rot.BeginAnimation(RotateTransform.AngleProperty, spin);
-        }
-        else
-        {
-            rot.Angle = 0;
-        }
+        UiMotion.Stop(icon, RotateTransform.AngleProperty, 0.0);
+        if (active) UiMotion.Loop(icon, RotateTransform.AngleProperty, new DoubleAnimation(0, 360, TimeSpan.FromMilliseconds(950)));
     }
 
     private void StopRepeatingAnimations()
     {
         StopRecordingHotkeyBorderPulse();
-        if (dotTitleUpdate != null)
-        {
-            dotTitleUpdate.BeginAnimation(UIElement.OpacityProperty, null);
-            dotTitleUpdate.Opacity = 1.0;
-        }
-        SetSpinAnimation(menuUpdateIconRot, active: false);
-        SetSpinAnimation(updateBannerIconRot, active: false);
-        if (updateProgressIndeterminateTrans != null)
-        {
-            updateProgressIndeterminateTrans.BeginAnimation(TranslateTransform.XProperty, null);
-            updateProgressIndeterminateTrans.X = 0;
-        }
+        UiMotion.Stop(dotTitleUpdate, UIElement.OpacityProperty, 1.0);
+        UiMotion.Stop(menuUpdateIconRot, RotateTransform.AngleProperty, 0.0);
+        UiMotion.Stop(updateBannerIconRot, RotateTransform.AngleProperty, 0.0);
+        UiMotion.Stop(updateProgressIndeterminateTrans, TranslateTransform.XProperty, 0.0);
     }
 
-    private async Task CheckAndAutoUpdateAsync(bool isAutomatic, CancellationToken cancellationToken)
+    /// <summary>Looks for a newer release. It never downloads or installs anything by itself.</summary>
+    private async Task CheckForUpdatesAsync(bool isAutomatic, CancellationToken cancellationToken)
     {
         if (!isAutomatic)
         {
@@ -2532,29 +2233,13 @@ public partial class MainWindow : Window
             if (result.Status == UpdateCheckStatus.UpdateAvailable && result.Update != null)
             {
                 UpdateInfo update = result.Update;
-                string remoteDisplay = $"{update.LatestVersion.Major}.{update.LatestVersion.Minor}.{update.LatestVersion.Build}";
-                string localDisplay = UpdateManager.GetCurrentVersionDisplay();
-                _pendingUpdateInfo = update;
-
-                if (!UpdateManager.CanSelfUpdate())
+                _ = Dispatcher.BeginInvoke(() =>
                 {
-                    _ = Dispatcher.BeginInvoke(() =>
-                    {
-                        if (_isDisposed) return;
-                        ApplyUpdateVisualState(
-                            UpdatePhase.Available,
-                            $"Update v{remoteDisplay} available",
-                            $"v{localDisplay} → v{remoteDisplay}",
-                            percent: -1,
-                            badgeText: "NEW",
-                            badgeActive: true,
-                            showBanner: false);
-                        ShowTemporaryStatus($"Update available: v{remoteDisplay} on GitHub Releases!");
-                    });
-                    return;
-                }
-
-                await DownloadAndInstallUpdateAsync(update, localDisplay, remoteDisplay, cancellationToken).ConfigureAwait(false);
+                    if (_isDisposed) return;
+                    bool wasRequested = !isAutomatic || _manualCheckRequested;
+                    _manualCheckRequested = false;
+                    ShowUpdateAvailable(update, wasRequested);
+                });
                 return;
             }
 
@@ -2606,23 +2291,97 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            DiagnosticLogger.LogError("CheckAndAutoUpdateAsync failed", ex);
+            DiagnosticLogger.LogError("Update check failed", ex);
             _ = Dispatcher.BeginInvoke(() =>
             {
                 if (_isDisposed) return;
-                ApplyUpdateVisualState(
-                    UpdatePhase.Failed,
-                    "Update failed",
-                    ex.Message,
-                    percent: -1,
-                    badgeText: isAutomatic ? null : "Retry",
-                    badgeActive: false,
-                    showBanner: false);
-                if (!isAutomatic)
-                {
-                    ShowTemporaryStatus("Update failed: " + ex.Message);
-                }
+                bool wasRequested = !isAutomatic || _manualCheckRequested;
+                _manualCheckRequested = false; // otherwise a later automatic check would pop up a message
+                ShowUpdateFailure("Update check failed: " + ex.Message, announce: wasRequested);
             });
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _updateCheckInFlight, 0);
+        }
+    }
+
+    private static string DisplayVersion(Version version) => $"{version.Major}.{version.Minor}.{version.Build}";
+
+    internal void ShowUpdateAvailable(UpdateInfo update, bool askNow)
+    {
+        _pendingUpdateInfo = update;
+        string remoteDisplay = DisplayVersion(update.LatestVersion);
+        ApplyUpdateVisualState(
+            UpdatePhase.Available,
+            $"Update v{remoteDisplay} available",
+            $"v{UpdateManager.GetCurrentVersionDisplay()} → v{remoteDisplay}",
+            percent: -1,
+            badgeText: "NEW",
+            badgeActive: true,
+            showBanner: false);
+        if (askNow)
+        {
+            OfferPendingUpdate();
+            return;
+        }
+        ShowTemporaryStatus($"MicMute v{remoteDisplay} is available. Open the MicMute menu to install it.");
+        UpdateFound?.Invoke(this, remoteDisplay);
+    }
+
+    /// <summary>Asks before downloading and installing the update that was found.</summary>
+    internal void OfferPendingUpdate(bool? canInstall = null)
+    {
+        if (_isDisposed || _pendingUpdateInfo is not UpdateInfo update || _updatePhase != UpdatePhase.Available) return;
+        string remoteDisplay = DisplayVersion(update.LatestVersion);
+        if (!(canInstall ?? UpdateManager.CanSelfUpdate()))
+        {
+            ShowTemporaryStatus($"Update available: v{remoteDisplay} on GitHub Releases!");
+            return;
+        }
+        string size = update.AssetSizeBytes > 0 ? $" ({update.AssetSizeBytes / 1048576.0:F1} MB)" : string.Empty;
+        ShowConfirmationModal(
+            $"Install MicMute v{remoteDisplay}?",
+            $"You have v{UpdateManager.GetCurrentVersionDisplay()}. MicMute will download the update{size}, verify it and restart.\n\nYour microphone stays muted or live, exactly as it is now.",
+            "Install",
+            () => _ = InstallUpdateAsync(update));
+    }
+
+    private void ShowUpdateFailure(string message, bool announce)
+    {
+        ApplyUpdateVisualState(
+            UpdatePhase.Failed,
+            "Update failed",
+            message,
+            percent: -1,
+            badgeText: announce ? "Retry" : null,
+            badgeActive: false,
+            showBanner: false);
+        if (announce) ShowTemporaryStatus(message);
+    }
+
+    private async Task InstallUpdateAsync(UpdateInfo update)
+    {
+        if (Interlocked.CompareExchange(ref _updateCheckInFlight, 1, 0) != 0) return;
+        try
+        {
+            CancellationToken token = (_updateCts ??= new CancellationTokenSource()).Token;
+            await DownloadAndInstallUpdateAsync(update, UpdateManager.GetCurrentVersionDisplay(), DisplayVersion(update.LatestVersion), token);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            bool declined = ex is System.ComponentModel.Win32Exception { NativeErrorCode: 1223 }; // the UAC prompt was declined
+            if (!declined) DiagnosticLogger.LogError("Installing the update failed", ex);
+            if (_isDisposed) return;
+            if (declined)
+            {
+                ShowUpdateAvailable(update, askNow: false);
+                ShowTemporaryStatus("Update cancelled. Nothing was changed.");
+            }
+            else ShowUpdateFailure("Update failed: " + ex.Message, announce: true);
         }
         finally
         {
@@ -2674,51 +2433,48 @@ public partial class MainWindow : Window
             progress,
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
-        if (_isDisposed || cancellationToken.IsCancellationRequested) return;
-
-        // Wait briefly if the user is actively recording a hotkey or answering a confirmation modal
-        while (!_isDisposed && !cancellationToken.IsCancellationRequested)
+        bool launched = false;
+        try
         {
-            bool busyInteracting = await Dispatcher.InvokeAsync(() =>
-                _isRecordingHotkey || (borderModalOverlay != null && borderModalOverlay.Visibility == Visibility.Visible));
-            if (!busyInteracting) break;
-            await Task.Delay(400, cancellationToken).ConfigureAwait(false);
+            // Wait briefly if the user is actively recording a hotkey or answering a confirmation modal
+            while (!_isDisposed && !cancellationToken.IsCancellationRequested)
+            {
+                bool busyInteracting = await Dispatcher.InvokeAsync(() =>
+                    _isRecordingHotkey || (borderModalOverlay != null && borderModalOverlay.Visibility == Visibility.Visible));
+                if (!busyInteracting) break;
+                await Task.Delay(400, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (_isDisposed || cancellationToken.IsCancellationRequested) return;
+            await Dispatcher.InvokeAsync(() => launched = RestartIntoUpdate(stagedExePath, localDisplay, remoteDisplay));
         }
-
-        if (_isDisposed || cancellationToken.IsCancellationRequested) return;
-
-        await Dispatcher.InvokeAsync(() =>
+        finally
         {
-            if (_isDisposed) return;
-            ApplyUpdateVisualState(
-                UpdatePhase.Installing,
-                $"Installing v{remoteDisplay}...",
-                "Restarting MicMute to finish update",
-                percent: 100,
-                badgeText: "...",
-                badgeActive: true,
-                showBanner: true);
-            SettingsManager.Flush();
+            if (!launched) UpdateManager.DiscardStagedUpdate(stagedExePath);
+        }
+    }
 
-            string targetExe = AdminManager.GetExecutablePath();
-            bool shouldShowWindow = this.IsVisible && this.WindowState != WindowState.Minimized;
-            if (UpdateManager.LaunchStagedUpdater(stagedExePath, targetExe, shouldShowWindow, localDisplay))
-            {
-                (System.Windows.Application.Current as App)?.RequestExitForUpdate();
-            }
-            else
-            {
-                ApplyUpdateVisualState(
-                    UpdatePhase.Failed,
-                    "Update restart failed",
-                    "Could not start the updater helper",
-                    percent: -1,
-                    badgeText: "Retry",
-                    badgeActive: false,
-                    showBanner: false);
-                ShowTemporaryStatus("Could not launch updater. Please retry.");
-            }
-        });
+    private bool RestartIntoUpdate(string stagedExePath, string localDisplay, string remoteDisplay)
+    {
+        if (_isDisposed) return false;
+        ApplyUpdateVisualState(
+            UpdatePhase.Installing,
+            $"Installing v{remoteDisplay}...",
+            "Restarting MicMute to finish update",
+            percent: 100,
+            badgeText: "...",
+            badgeActive: true,
+            showBanner: true);
+        SettingsManager.Flush();
+
+        bool shouldShowWindow = this.IsVisible && this.WindowState != WindowState.Minimized;
+        if (!UpdateManager.LaunchStagedUpdater(stagedExePath, AdminManager.GetExecutablePath(), shouldShowWindow, localDisplay))
+        {
+            ShowUpdateFailure("Could not launch updater. Please retry.", announce: true);
+            return false;
+        }
+        (System.Windows.Application.Current as App)?.RequestExitForUpdate();
+        return true;
     }
 
     public void BtnMenuAbout_Click(object sender, RoutedEventArgs e)
@@ -2742,9 +2498,6 @@ public partial class MainWindow : Window
         MinimizeWithAnimation();
     }
 
-    internal const double WindowTransitionScale = 0.95;
-    internal const double WindowTransitionDeltaY = 8.0;
-
     public void MinimizeWithAnimation()
     {
         if (popupAppMenu != null)
@@ -2752,83 +2505,55 @@ public partial class MainWindow : Window
             popupAppMenu.IsOpen = false;
         }
         CloseSettingsWindow(immediate: true);
-
-        if (!IsLoaded || !IsVisible || ActualWidth <= 0 || rootBorder == null || rootScaleTransform == null || rootTranslateTransform == null)
+        if (_isMinimizing) return;
+        if (_fade == null || !IsVisible)
         {
-            _windowMotionVersion++;
             WindowState = WindowState.Minimized;
             return;
         }
-
-        if (_isMinimizing) return;
-        int version = ++_windowMotionVersion;
         _isMinimizing = true;
-        _isRestoring = false;
-        _isOpenFromTrayActive = false;
-
-        // Cancel any pending animations and enable alpha-safe GPU caching during whole-window transition
-        UiMotion.EnableTransientCache(rootBorder, this);
-        rootBorder.BeginAnimation(UIElement.OpacityProperty, null);
-        rootScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-        rootScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-        rootTranslateTransform.BeginAnimation(TranslateTransform.XProperty, null);
-        rootTranslateTransform.BeginAnimation(TranslateTransform.YProperty, null);
-
-        Duration duration = new Duration(TimeSpan.FromMilliseconds(160));
-        IEasingFunction ease = UiMotion.Accelerate;
-
-        var opacityAnim = new DoubleAnimation(rootBorder.Opacity, 0.0, duration) { EasingFunction = ease };
-        var scaleXAnim = new DoubleAnimation(rootScaleTransform.ScaleX, WindowTransitionScale, duration) { EasingFunction = ease };
-        var scaleYAnim = new DoubleAnimation(rootScaleTransform.ScaleY, WindowTransitionScale, duration) { EasingFunction = ease };
-        var transXAnim = new DoubleAnimation(rootTranslateTransform.X, 0.0, duration) { EasingFunction = ease };
-        var transYAnim = new DoubleAnimation(rootTranslateTransform.Y, WindowTransitionDeltaY, duration) { EasingFunction = ease };
-
-        opacityAnim.Completed += (s, ev) =>
+        _fade.Hide(() =>
         {
-            if (version != _windowMotionVersion) return;
-            try
-            {
-                WindowState = WindowState.Minimized;
-            }
-            finally
-            {
-                _isMinimizing = false;
-                UiMotion.ClearTransientCache(rootBorder);
+            _isMinimizing = false;
+            WindowState = WindowState.Minimized; // stays invisible until restored, so Windows never shows a stale frame
+        });
+    }
 
-                rootBorder.BeginAnimation(UIElement.OpacityProperty, null);
-                rootScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-                rootScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                rootTranslateTransform.BeginAnimation(TranslateTransform.XProperty, null);
-                rootTranslateTransform.BeginAnimation(TranslateTransform.YProperty, null);
+    /// <summary>Fades the window out and leaves MicMute running in the tray.</summary>
+    internal void HideToTray()
+    {
+        if (_fade == null || !IsVisible || WindowState == WindowState.Minimized)
+        {
+            Hide();
+            return;
+        }
+        _isMinimizing = true;
+        _fade.Hide(() =>
+        {
+            _isMinimizing = false;
+            Hide();
+            _fade.Reset();
+        });
+    }
 
-                // Keep Opacity at 0.0 while minimized to eliminate the single-frame flash before Windows completes hiding the HWND
-                rootBorder.Opacity = 0.0;
-                rootScaleTransform.ScaleX = WindowTransitionScale;
-                rootScaleTransform.ScaleY = WindowTransitionScale;
-                rootTranslateTransform.X = 0.0;
-                rootTranslateTransform.Y = WindowTransitionDeltaY;
-            }
-        };
-
-        rootBorder.BeginAnimation(UIElement.OpacityProperty, opacityAnim);
-        rootScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, scaleXAnim);
-        rootScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, scaleYAnim);
-        rootTranslateTransform.BeginAnimation(TranslateTransform.XProperty, transXAnim);
-        rootTranslateTransform.BeginAnimation(TranslateTransform.YProperty, transYAnim);
+    /// <summary>Keeps the window open when it is asked for while it is still fading out.</summary>
+    internal void CancelMinimize()
+    {
+        if (!_isMinimizing) return;
+        _isMinimizing = false;
+        _fade?.Show(appearing: false, default);
     }
 
     private void MainWindow_StateChanged(object? sender, EventArgs e)
     {
-        if (_isOpenFromTrayActive) return;
-
+        if (_isOpeningFromTray) return;
         if (WindowState == WindowState.Normal)
         {
             _isMinimizing = false;
-            PlayRestoreAnimation();
+            _fade?.Show(appearing: true, ContentOffset);
         }
         else if (WindowState == WindowState.Minimized)
         {
-            _isRestoring = false;
             CloseSettingsWindow(immediate: true);
         }
     }
@@ -2846,181 +2571,28 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ResetRootTransformsToIdentity()
-    {
-        _windowMotionVersion++;
-        UiMotion.ClearTransientCache(rootBorder);
-        if (rootBorder != null)
-        {
-            rootBorder.BeginAnimation(UIElement.OpacityProperty, null);
-            rootBorder.Opacity = 1.0;
-        }
-        if (rootScaleTransform != null)
-        {
-            rootScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-            rootScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-            rootScaleTransform.ScaleX = 1.0;
-            rootScaleTransform.ScaleY = 1.0;
-        }
-        if (rootTranslateTransform != null)
-        {
-            rootTranslateTransform.BeginAnimation(TranslateTransform.XProperty, null);
-            rootTranslateTransform.BeginAnimation(TranslateTransform.YProperty, null);
-            rootTranslateTransform.X = 0.0;
-            rootTranslateTransform.Y = 0.0;
-        }
-    }
-
-    public void PlayRestoreAnimation()
-    {
-        if (_isOpenFromTrayActive) return;
-
-        if (!IsLoaded || !IsVisible || ActualWidth <= 0 || rootBorder == null || rootScaleTransform == null || rootTranslateTransform == null)
-        {
-            ResetRootTransformsToIdentity();
-            return;
-        }
-
-        if (_isRestoring) return;
-        int version = ++_windowMotionVersion;
-        _isRestoring = true;
-        _isMinimizing = false;
-
-        // Stage initial invisible/unclipped state and warm GPU cache before starting clocks on next render pass
-        UiMotion.EnableTransientCache(rootBorder, this);
-        rootBorder.BeginAnimation(UIElement.OpacityProperty, null);
-        rootScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-        rootScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-        rootTranslateTransform.BeginAnimation(TranslateTransform.XProperty, null);
-        rootTranslateTransform.BeginAnimation(TranslateTransform.YProperty, null);
-
-        rootBorder.Opacity = 0.0;
-        rootScaleTransform.ScaleX = WindowTransitionScale;
-        rootScaleTransform.ScaleY = WindowTransitionScale;
-        rootTranslateTransform.X = 0.0;
-        rootTranslateTransform.Y = WindowTransitionDeltaY;
-
-        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
-        {
-            if (_isDisposed || version != _windowMotionVersion || !_isRestoring || !IsVisible)
-            {
-                return;
-            }
-
-            Duration duration = UiMotion.Standard;
-            IEasingFunction ease = UiMotion.Decelerate;
-
-            var opacityAnim = new DoubleAnimation(0.0, 1.0, duration) { EasingFunction = ease };
-            var scaleXAnim = new DoubleAnimation(WindowTransitionScale, 1.0, duration) { EasingFunction = ease };
-            var scaleYAnim = new DoubleAnimation(WindowTransitionScale, 1.0, duration) { EasingFunction = ease };
-            var transYAnim = new DoubleAnimation(WindowTransitionDeltaY, 0.0, duration) { EasingFunction = ease };
-
-            scaleXAnim.Completed += (s, ev) =>
-            {
-                if (version != _windowMotionVersion) return;
-                _isRestoring = false;
-                ResetRootTransformsToIdentity();
-            };
-
-            rootBorder.BeginAnimation(UIElement.OpacityProperty, opacityAnim);
-            rootScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, scaleXAnim);
-            rootScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, scaleYAnim);
-            rootTranslateTransform.BeginAnimation(TranslateTransform.YProperty, transYAnim);
-        }));
-    }
-
     public void PlayOpenFromTrayAnimation(System.Drawing.Point? trayPixelPoint = null)
     {
-        if (_isRestoring || _isOpenFromTrayActive) return;
-        int version = ++_windowMotionVersion;
-        _isOpenFromTrayActive = true;
-        _isRestoring = true;
+        if (_isOpeningFromTray) return;
+        _isOpeningFromTray = true;
         _isMinimizing = false;
-
-        // Immediately cancel any pending animations and make rootBorder invisible to avoid any 1-frame flash
-        if (rootBorder != null)
+        try
         {
-            rootBorder.BeginAnimation(UIElement.OpacityProperty, null);
-            rootBorder.Opacity = 0.0;
-        }
-        if (rootScaleTransform != null)
-        {
-            rootScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-            rootScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-        }
-        if (rootTranslateTransform != null)
-        {
-            rootTranslateTransform.BeginAnimation(TranslateTransform.XProperty, null);
-            rootTranslateTransform.BeginAnimation(TranslateTransform.YProperty, null);
-        }
-
-        this.WindowState = WindowState.Normal;
-        CenterOnScreen();
-
-        // Update layout pass while opacity is 0 so ActualWidth/ActualHeight are properly measured
-        this.UpdateLayout();
-
-        if (rootBorder == null || rootScaleTransform == null || rootTranslateTransform == null)
-        {
-            _isOpenFromTrayActive = false;
-            _isRestoring = false;
-            ResetRootTransformsToIdentity();
-            if (!this.IsVisible) this.Show();
+            _fade?.Prepare();
+            this.WindowState = WindowState.Normal;
+            CenterOnScreen();
+            this.UpdateLayout();
+            if (!this.IsVisible) WindowFade.Present(this);
             this.Activate();
-            return;
+            this.Focus();
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero) SetForegroundWindow(hwnd);
         }
-
-        // Unclipped in-bounds lift (8px delta stays strictly inside the ~10.8px 0.95x scale inset)
-        rootScaleTransform.ScaleX = WindowTransitionScale;
-        rootScaleTransform.ScaleY = WindowTransitionScale;
-        rootTranslateTransform.X = 0.0;
-        rootTranslateTransform.Y = WindowTransitionDeltaY;
-        rootBorder.Opacity = 0.0;
-
-        if (!this.IsVisible)
+        finally
         {
-            this.Show();
+            _isOpeningFromTray = false;
         }
-        this.Activate();
-        this.Focus();
-
-        IntPtr hwnd = new WindowInteropHelper(this).Handle;
-        if (hwnd != IntPtr.Zero)
-        {
-            SetForegroundWindow(hwnd);
-        }
-
-        UiMotion.EnableTransientCache(rootBorder, this);
-
-        // Start animation clocks right after the initial invisible render/cache-upload pass completes so Frame 0 never skips
-        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
-        {
-            if (_isDisposed || version != _windowMotionVersion || !_isOpenFromTrayActive || !IsVisible)
-            {
-                return;
-            }
-
-            Duration duration = UiMotion.Standard;
-            IEasingFunction ease = UiMotion.Decelerate;
-
-            var opacityAnim = new DoubleAnimation(0.0, 1.0, duration) { EasingFunction = ease };
-            var scaleXAnim = new DoubleAnimation(WindowTransitionScale, 1.0, duration) { EasingFunction = ease };
-            var scaleYAnim = new DoubleAnimation(WindowTransitionScale, 1.0, duration) { EasingFunction = ease };
-            var transYAnim = new DoubleAnimation(WindowTransitionDeltaY, 0.0, duration) { EasingFunction = ease };
-
-            scaleXAnim.Completed += (s, ev) =>
-            {
-                if (version != _windowMotionVersion) return;
-                _isOpenFromTrayActive = false;
-                _isRestoring = false;
-                ResetRootTransformsToIdentity();
-            };
-
-            rootBorder.BeginAnimation(UIElement.OpacityProperty, opacityAnim);
-            rootScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, scaleXAnim);
-            rootScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, scaleYAnim);
-            rootTranslateTransform.BeginAnimation(TranslateTransform.YProperty, transYAnim);
-        }));
+        _fade?.Show(appearing: true, ContentOffset);
     }
 
     public void CloseButton_Click(object sender, RoutedEventArgs e)
@@ -3042,6 +2614,7 @@ public partial class MainWindow : Window
 
     internal void StartRecordingHotkey()
     {
+        _audioController.EndHold(); // its key-up will no longer be seen
         _hotkeyManager?.Unregister();
         _isRecordingHotkey = true;
         btnRecordHotkey.Content = "Cancel";
@@ -3055,11 +2628,9 @@ public partial class MainWindow : Window
 
     private void StopRecordingHotkeyBorderPulse()
     {
-        if (_recordingPulseBrush != null)
-        {
-            _recordingPulseBrush.BeginAnimation(SolidColorBrush.ColorProperty, null);
-            _recordingPulseBrush = null;
-        }
+        if (_recordingPulseBrush == null) return;
+        UiMotion.Stop(_recordingPulseBrush, SolidColorBrush.ColorProperty, _recordingPulseBrush.Color);
+        _recordingPulseBrush = null;
     }
 
     private void ApplyRecordingHotkeyBorderPulse()
@@ -3076,16 +2647,14 @@ public partial class MainWindow : Window
         borderHotkey.BorderBrush = pulseBrush;
         if (IsLoaded && IsVisible)
         {
-            ColorAnimation pulse = new ColorAnimation(
+            UiMotion.Loop(pulseBrush, SolidColorBrush.ColorProperty, new ColorAnimation(
                 accent,
                 System.Windows.Media.Color.FromArgb(80, accent.R, accent.G, accent.B),
                 TimeSpan.FromMilliseconds(600))
             {
                 AutoReverse = true,
-                RepeatBehavior = RepeatBehavior.Forever,
                 EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
-            };
-            pulseBrush.BeginAnimation(SolidColorBrush.ColorProperty, pulse);
+            });
         }
     }
 
@@ -3098,7 +2667,6 @@ public partial class MainWindow : Window
     private void StopRecordingHotkey(bool success, Key key = Key.None, ModifierKeys modifiers = ModifierKeys.None)
     {
         _isRecordingHotkey = false;
-        _holdToggledActive = false;
         StopRecordingHotkeyBorderPulse();
         btnRecordHotkey.Content = "Record";
         if (borderHotkey != null)
@@ -3138,17 +2706,13 @@ public partial class MainWindow : Window
     private void MainWindow_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
         e.Handled = true;
-        Key key = e.Key;
-        if (key == Key.System)
-        {
-            key = e.SystemKey;
-        }
+        Key key = UiBehavior.ResolvePressedKey(e.Key, e.SystemKey, e.ImeProcessedKey, e.DeadCharProcessedKey);
         if (key == Key.Escape)
         {
             StopRecordingHotkey(success: false);
             return;
         }
-        ModifierKeys modifiers = System.Windows.Input.Keyboard.Modifiers;
+        ModifierKeys modifiers = UiBehavior.WithWindowsKey(System.Windows.Input.Keyboard.Modifiers, System.Windows.Input.Keyboard.IsKeyDown);
         if (key == Key.LeftCtrl || key == Key.RightCtrl ||
             key == Key.LeftAlt || key == Key.RightAlt ||
             key == Key.LeftShift || key == Key.RightShift ||
@@ -3202,113 +2766,46 @@ public partial class MainWindow : Window
     private void ShowWarningSurfaceAnimated()
     {
         if (borderWarning == null) return;
-        int seq = ++_warningSequenceId;
-        bool wasCollapsed = borderWarning.Visibility != Visibility.Visible;
-
-        borderWarning.BeginAnimation(UIElement.OpacityProperty, null);
+        bool animate = IsLoaded && IsVisible;
+        bool appearing = borderWarning.Visibility != Visibility.Visible;
         borderWarning.Visibility = Visibility.Visible;
-
-        if (IsLoaded && IsVisible)
+        if (animate && appearing)
         {
-            double startOpacity = wasCollapsed ? 0.0 : borderWarning.Opacity;
-            borderWarning.Opacity = startOpacity;
-            if (warningTranslate != null && wasCollapsed)
-            {
-                warningTranslate.BeginAnimation(TranslateTransform.YProperty, null);
-                warningTranslate.Y = 5.0;
-            }
-
-            // Let SizeToContent finish its single HWND height pass while Opacity=0 before starting clocks
+            UiMotion.Stop(borderWarning, UIElement.OpacityProperty, 0.0);
+            UiMotion.Stop(warningTranslate, TranslateTransform.YProperty, 6.0);
+            // Let the window grow to its new height first, while the message is still invisible.
+            int sequence = ++_warningSequenceId;
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
             {
-                if (_isDisposed || seq != _warningSequenceId || borderWarning == null || borderWarning.Visibility != Visibility.Visible)
-                {
-                    return;
-                }
-
-                IEasingFunction ease = UiMotion.Decelerate;
-                Duration dur = UiMotion.Fast;
-                DoubleAnimation fadeIn = new DoubleAnimation(startOpacity, 1.0, dur) { EasingFunction = ease };
-                fadeIn.Completed += (_, _) =>
-                {
-                    if (seq == _warningSequenceId)
-                    {
-                        borderWarning.BeginAnimation(UIElement.OpacityProperty, null);
-                        borderWarning.Opacity = 1.0;
-                    }
-                };
-                borderWarning.BeginAnimation(UIElement.OpacityProperty, fadeIn);
-
-                if (warningTranslate != null && wasCollapsed)
-                {
-                    DoubleAnimation slideIn = new DoubleAnimation(5.0, 0.0, dur) { EasingFunction = ease };
-                    slideIn.Completed += (_, _) =>
-                    {
-                        if (seq == _warningSequenceId)
-                        {
-                            warningTranslate.BeginAnimation(TranslateTransform.YProperty, null);
-                            warningTranslate.Y = 0.0;
-                        }
-                    };
-                    warningTranslate.BeginAnimation(TranslateTransform.YProperty, slideIn);
-                }
+                if (!_isDisposed && sequence == _warningSequenceId) Reveal(true);
             }));
+            return;
         }
-        else
+        Reveal(animate);
+
+        void Reveal(bool animated)
         {
-            borderWarning.Opacity = 1.0;
-            if (warningTranslate != null)
-            {
-                warningTranslate.BeginAnimation(TranslateTransform.YProperty, null);
-                warningTranslate.Y = 0.0;
-            }
+            UiMotion.To(borderWarning, UIElement.OpacityProperty, 1.0, UiMotion.Normal, animated);
+            UiMotion.To(warningTranslate, TranslateTransform.YProperty, 0.0, UiMotion.Normal, animated);
         }
     }
 
-    private void HideWarningSurfaceImmediate()
-    {
-        _isTemporaryStatusActive = false;
-        _warningSequenceId++;
-        if (borderWarning == null) return;
-        borderWarning.BeginAnimation(UIElement.OpacityProperty, null);
-        borderWarning.Opacity = 1.0;
-        borderWarning.Visibility = Visibility.Collapsed;
-        if (warningTranslate != null)
-        {
-            warningTranslate.BeginAnimation(TranslateTransform.YProperty, null);
-            warningTranslate.Y = 0.0;
-        }
-    }
+    private void HideWarningSurfaceImmediate() => HideWarningSurface(animate: false);
 
-    private void HideWarningSurfaceAnimated()
+    private void HideWarningSurface(bool animate)
     {
         _isTemporaryStatusActive = false;
         if (borderWarning == null || borderWarning.Visibility != Visibility.Visible) return;
-        int seq = ++_warningSequenceId;
-
-        if (!IsLoaded || !IsVisible)
+        _warningSequenceId++;
+        UiMotion.To(borderWarning, UIElement.OpacityProperty, 0.0, UiMotion.Quick, animate, leaving: true, finished: () =>
         {
-            borderWarning.BeginAnimation(UIElement.OpacityProperty, null);
-            borderWarning.Opacity = 1.0;
             borderWarning.Visibility = Visibility.Collapsed;
-            return;
-        }
-
-        DoubleAnimation fadeOut = new DoubleAnimation(borderWarning.Opacity, 0.0, UiMotion.Exit)
-        {
-            EasingFunction = UiMotion.Accelerate
-        };
-        fadeOut.Completed += (_, _) =>
-        {
-            if (seq == _warningSequenceId)
-            {
-                borderWarning.BeginAnimation(UIElement.OpacityProperty, null);
-                borderWarning.Opacity = 1.0;
-                borderWarning.Visibility = Visibility.Collapsed;
-            }
-        };
-        borderWarning.BeginAnimation(UIElement.OpacityProperty, fadeOut);
+            UiMotion.Stop(borderWarning, UIElement.OpacityProperty, 1.0);
+            UiMotion.Stop(warningTranslate, TranslateTransform.YProperty, 0.0);
+        });
     }
+
+    private void HideWarningSurfaceAnimated() => HideWarningSurface(animate: IsLoaded && IsVisible);
 
     internal void ShowTemporaryStatus(string message)
     {
@@ -3346,11 +2843,12 @@ public partial class MainWindow : Window
         if (_isInitialized && !_isReloadingSettings)
         {
             bool runAsAdmin = cbRunAsAdmin?.IsChecked == true || SettingsManager.Load().RunAsAdmin;
-            StartupManager.SetStartup(runOnStartup: true, runAsAdmin: runAsAdmin);
+            bool applied = StartupManager.SetStartup(runOnStartup: true, runAsAdmin: runAsAdmin);
             SettingsManager.Save(SettingsManager.Load() with
             {
                 RunOnStartup = true
             });
+            if (!applied) ShowTemporaryStatus("Could not add MicMute to Windows startup.");
         }
     }
 
@@ -3358,11 +2856,12 @@ public partial class MainWindow : Window
     {
         if (_isInitialized && !_isReloadingSettings)
         {
-            StartupManager.SetStartup(runOnStartup: false);
+            bool applied = StartupManager.SetStartup(runOnStartup: false);
             SettingsManager.Save(SettingsManager.Load() with
             {
                 RunOnStartup = false
             });
+            if (!applied) ShowTemporaryStatus("Could not remove MicMute from Windows startup. Try again as administrator.");
         }
     }
 
@@ -3401,7 +2900,7 @@ public partial class MainWindow : Window
         {
             tbWarningMessage.Inlines.Add(new Run(" " + micName)
             {
-                FontWeight = FontWeights.Bold
+                FontWeight = FontWeights.SemiBold
             });
         }
     }
@@ -3456,7 +2955,7 @@ public partial class MainWindow : Window
                 "Restart Now",
                 () =>
                 {
-                    if (!AdminManager.RestartAsAdmin())
+                    if (!AdminManager.RestartAsAdmin(keepMicState: true))
                     {
                         ShowTemporaryStatus("Restart was cancelled or could not be completed.");
                     }
@@ -3589,13 +3088,9 @@ public partial class MainWindow : Window
             dict["DividerBrush"] = Alpha(18, 0, 0, 0);
 
             dict["ToggleOnBrush"] = Solid(71, 85, 105);
-            dict["ToggleOnBorderBrush"] = Solid(71, 85, 105);
-            dict["ToggleOffBrush"] = Solid(228, 228, 231);
-            dict["ToggleOffBorderBrush"] = Solid(212, 212, 216);
-            dict["ToggleKnobBrush"] = Solid(71, 85, 105);
-            dict["ToggleKnobBorderBrush"] = Solid(212, 212, 216);
+            dict["ToggleOffBrush"] = Solid(207, 210, 216);
+            dict["ToggleKnobBrush"] = Solid(255, 255, 255);
             dict["ToggleKnobActiveBrush"] = Solid(255, 255, 255);
-            dict["ToggleKnobActiveBorderBrush"] = Solid(228, 228, 231);
 
             dict["SliderTrackBrush"] = Solid(71, 85, 105);
             dict["SliderTrackEmptyBrush"] = Solid(228, 228, 231);
@@ -3678,14 +3173,10 @@ public partial class MainWindow : Window
             dict["BorderBrush"] = Alpha(32, 255, 255, 255);
             dict["DividerBrush"] = Alpha(20, 255, 255, 255);
 
-            dict["ToggleOnBrush"] = Solid(184, 192, 204);
-            dict["ToggleOnBorderBrush"] = Solid(184, 192, 204);
-            dict["ToggleOffBrush"] = Solid(28, 28, 31);
-            dict["ToggleOffBorderBrush"] = Solid(63, 63, 70);
+            dict["ToggleOnBrush"] = Solid(244, 244, 245);
+            dict["ToggleOffBrush"] = Solid(69, 69, 77);
             dict["ToggleKnobBrush"] = Solid(228, 228, 231);
-            dict["ToggleKnobBorderBrush"] = Solid(193, 193, 204);
             dict["ToggleKnobActiveBrush"] = Solid(24, 24, 27);
-            dict["ToggleKnobActiveBorderBrush"] = Solid(39, 39, 42);
 
             dict["SliderTrackBrush"] = Solid(184, 192, 204);
             dict["SliderTrackEmptyBrush"] = Solid(39, 39, 42);
@@ -3765,7 +3256,7 @@ public partial class MainWindow : Window
         }
 
         int transitionVersion = ++_themeTransitionVersion;
-        bool animateTransition = IsLoaded && IsVisible && ActualWidth > 0 && rootBorder != null && themeTransitionOverlay != null;
+        bool animateTransition = UiMotion.Enabled && IsLoaded && IsVisible && ActualWidth > 0 && rootBorder != null && themeTransitionOverlay != null;
         if (animateTransition)
         {
             _settingsWindow?.CaptureThemeSnapshotIfVisible();
@@ -3780,9 +3271,8 @@ public partial class MainWindow : Window
 
                 var imgBrush = new ImageBrush(rtb);
                 imgBrush.Freeze();
-                themeTransitionOverlay!.BeginAnimation(UIElement.OpacityProperty, null);
-                themeTransitionOverlay.Fill = imgBrush;
-                themeTransitionOverlay.Opacity = 1.0;
+                UiMotion.Stop(themeTransitionOverlay, UIElement.OpacityProperty, 1.0);
+                themeTransitionOverlay!.Fill = imgBrush;
                 themeTransitionOverlay.Visibility = Visibility.Visible;
             }
             catch
@@ -3846,68 +3336,29 @@ public partial class MainWindow : Window
             // Flush layout and resource changes synchronously under the opaque snapshot overlay
             // so both MainWindow and SettingsWindow settle their new theme before crossfade clocks start.
             UpdateLayout();
-            if (themeIconRot != null)
-            {
-                themeIconRot.BeginAnimation(RotateTransform.AngleProperty, null);
-                themeIconRot.Angle = 0;
-            }
             _settingsWindow?.PrepareThemeCrossfadeIfVisible();
 
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
             {
-                if (_isDisposed || transitionVersion != _themeTransitionVersion || themeTransitionOverlay == null)
-                {
-                    return;
-                }
-
+                if (_isDisposed || transitionVersion != _themeTransitionVersion) return;
                 _settingsWindow?.PlayThemeCrossfadeIfVisible();
-
-                if (themeIconRot != null)
-                {
-                    var rotAnim = new DoubleAnimation(-90, 0, UiMotion.Standard)
-                    {
-                        EasingFunction = UiMotion.Decelerate
-                    };
-                    rotAnim.Completed += (_, _) =>
-                    {
-                        if (transitionVersion == _themeTransitionVersion)
-                        {
-                            themeIconRot.BeginAnimation(RotateTransform.AngleProperty, null);
-                            themeIconRot.Angle = 0;
-                        }
-                    };
-                    themeIconRot.BeginAnimation(RotateTransform.AngleProperty, rotAnim);
-                }
-
-                var fadeOut = new DoubleAnimation(1.0, 0.0, UiMotion.Standard)
-                {
-                    EasingFunction = UiMotion.Decelerate
-                };
-                fadeOut.Completed += (s, ev) =>
-                {
-                    if (transitionVersion != _themeTransitionVersion) return;
-                    ClearThemeOverlay();
-                };
-                themeTransitionOverlay.BeginAnimation(UIElement.OpacityProperty, fadeOut);
+                UiMotion.To(themeIconRot, RotateTransform.AngleProperty, 0.0, UiMotion.Slow, from: -90.0);
+                UiMotion.To(themeTransitionOverlay, UIElement.OpacityProperty, 0.0, UiMotion.Slow, from: 1.0, finished: ClearThemeOverlay);
             }));
         }
-        else if (themeIconRot != null)
+        else
         {
-            themeIconRot.BeginAnimation(RotateTransform.AngleProperty, null);
-            themeIconRot.Angle = 0;
+            UiMotion.Stop(themeIconRot, RotateTransform.AngleProperty, 0.0);
         }
     }
 
     private void ClearThemeOverlay()
     {
         _themeTransitionVersion++;
-        if (themeTransitionOverlay != null)
-        {
-            themeTransitionOverlay.BeginAnimation(UIElement.OpacityProperty, null);
-            themeTransitionOverlay.Opacity = 0.0;
-            themeTransitionOverlay.Visibility = Visibility.Collapsed;
-            themeTransitionOverlay.Fill = null;
-        }
+        if (themeTransitionOverlay == null) return;
+        UiMotion.Stop(themeTransitionOverlay, UIElement.OpacityProperty, 0.0);
+        themeTransitionOverlay.Visibility = Visibility.Collapsed;
+        themeTransitionOverlay.Fill = null;
     }
 
     private void CbEnableOsd_Checked(object sender, RoutedEventArgs e)
@@ -3966,30 +3417,7 @@ public partial class MainWindow : Window
     {
         if (panel == null) return;
         panel.IsEnabled = enabled;
-        double targetOpacity = enabled ? 1.0 : 0.45;
-        if (panel.IsLoaded && panel.IsVisible && !_isReloadingSettings)
-        {
-            double fromOpacity = panel.Opacity;
-            if (Math.Abs(fromOpacity - targetOpacity) < 0.01)
-            {
-                fromOpacity = enabled ? 0.45 : 1.0;
-            }
-            DoubleAnimation anim = new DoubleAnimation(fromOpacity, targetOpacity, UiMotion.Fast)
-            {
-                EasingFunction = UiMotion.Decelerate
-            };
-            anim.Completed += (_, _) =>
-            {
-                panel.BeginAnimation(UIElement.OpacityProperty, null);
-                panel.Opacity = targetOpacity;
-            };
-            panel.BeginAnimation(UIElement.OpacityProperty, anim);
-        }
-        else
-        {
-            panel.BeginAnimation(UIElement.OpacityProperty, null);
-            panel.Opacity = targetOpacity;
-        }
+        UiMotion.To(panel, UIElement.OpacityProperty, enabled ? 1.0 : 0.45, UiMotion.Normal, animate: panel.IsLoaded && panel.IsVisible && !_isReloadingSettings);
     }
 
     private void SliderOsdDuration_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -4098,17 +3526,13 @@ public partial class MainWindow : Window
                 _isUpdatingSoundVolumeTextFromSlider = false;
             }
             AppSettings current = SettingsManager.Load();
-            if (current.SoundVolume != volume || !current.SoundVolumeCustomized)
+            if (current.SoundVolume != volume)
             {
                 if (_isPointerInteractingWithVolumeSlider)
                 {
                     _soundVolumeChangedDuringDrag = true;
                 }
-                SettingsManager.Save(current with
-                {
-                    SoundVolume = volume,
-                    SoundVolumeCustomized = true
-                });
+                SettingsManager.Save(current with { SoundVolume = volume });
             }
             _volumeAudioDebouncer.Schedule(TimeSpan.FromMilliseconds(35), () => AudioFeedback.SetVolume(volume));
         }
@@ -4116,7 +3540,7 @@ public partial class MainWindow : Window
 
     private void TxtSoundVolume_LostFocus(object sender, RoutedEventArgs e)
     {
-        CommitSoundVolumeText(forceCustomize: false);
+        CommitSoundVolumeText();
     }
 
     private void TxtSoundVolume_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
@@ -4124,7 +3548,7 @@ public partial class MainWindow : Window
         if (e.Key == Key.Enter)
         {
             e.Handled = true;
-            CommitSoundVolumeText(forceCustomize: true);
+            CommitSoundVolumeText();
             this.Focus();
         }
         else if (e.Key == Key.Escape)
@@ -4132,12 +3556,7 @@ public partial class MainWindow : Window
             e.Handled = true;
             AppSettings current = SettingsManager.Load();
             int restoreVal = _soundVolumeBeforeEdit ?? current.SoundVolume;
-            bool restoreCustomized = _soundVolumeCustomizedBeforeEdit ?? current.SoundVolumeCustomized;
-            SettingsManager.Save(current with
-            {
-                SoundVolume = restoreVal,
-                SoundVolumeCustomized = restoreCustomized
-            });
+            SettingsManager.Save(current with { SoundVolume = restoreVal });
             _volumeAudioDebouncer.Cancel();
             AudioFeedback.SetVolume(restoreVal);
             _isUpdatingSoundVolumeTextFromSlider = true;
@@ -4145,7 +3564,6 @@ public partial class MainWindow : Window
             txtSoundVolume.Text = UiBehavior.FormatSoundVolume(restoreVal);
             _isUpdatingSoundVolumeTextFromSlider = false;
             _soundVolumeBeforeEdit = null;
-            _soundVolumeCustomizedBeforeEdit = null;
             this.Focus();
         }
     }
@@ -4154,19 +3572,10 @@ public partial class MainWindow : Window
     {
         if (_isInitialized && !_isReloadingSettings && !_isUpdatingSoundVolumeTextFromSlider)
         {
-            if (_soundVolumeBeforeEdit == null)
-            {
-                AppSettings before = SettingsManager.Load();
-                _soundVolumeBeforeEdit = before.SoundVolume;
-                _soundVolumeCustomizedBeforeEdit = before.SoundVolumeCustomized;
-            }
+            _soundVolumeBeforeEdit ??= SettingsManager.Load().SoundVolume;
             if (UiBehavior.TryParseSoundVolume(txtSoundVolume.Text, out var result))
             {
-                SettingsManager.Save(SettingsManager.Load() with
-                {
-                    SoundVolume = result,
-                    SoundVolumeCustomized = true
-                });
+                SettingsManager.Save(SettingsManager.Load() with { SoundVolume = result });
                 _volumeAudioDebouncer.Schedule(TimeSpan.FromMilliseconds(35), () => AudioFeedback.SetVolume(result));
                 _isUpdatingSoundVolumeTextFromSlider = true;
                 sliderSoundVolume.Value = result;
@@ -4175,29 +3584,16 @@ public partial class MainWindow : Window
         }
     }
 
-    private void CommitSoundVolumeText(bool forceCustomize = false)
+    private void CommitSoundVolumeText()
     {
-        int? previousVolume = _soundVolumeBeforeEdit;
-        bool? previousCustomized = _soundVolumeCustomizedBeforeEdit;
         _soundVolumeBeforeEdit = null;
-        _soundVolumeCustomizedBeforeEdit = null;
         string candidate = txtSoundVolume.Text.Trim().TrimEnd('%').Trim();
         if (int.TryParse(candidate, NumberStyles.Integer, CultureInfo.InvariantCulture, out int anyInt) ||
             int.TryParse(candidate, NumberStyles.Integer, CultureInfo.CurrentCulture, out anyInt))
         {
             int clamped = Math.Clamp(anyInt, UiBehavior.MinimumSoundVolume, UiBehavior.MaximumSoundVolume);
             AppSettings current = SettingsManager.Load();
-            bool customized = forceCustomize
-                || (previousCustomized ?? current.SoundVolumeCustomized)
-                || clamped != (previousVolume ?? current.SoundVolume);
-            if (current.SoundVolume != clamped || current.SoundVolumeCustomized != customized)
-            {
-                SettingsManager.Save(current with
-                {
-                    SoundVolume = clamped,
-                    SoundVolumeCustomized = customized
-                });
-            }
+            if (current.SoundVolume != clamped) SettingsManager.Save(current with { SoundVolume = clamped });
             _volumeAudioDebouncer.Cancel();
             AudioFeedback.SetVolume(clamped);
             _isUpdatingSoundVolumeTextFromSlider = true;
@@ -4261,6 +3657,7 @@ public partial class MainWindow : Window
             AppSettings defaultSettings = SettingsManager.Load();
             LoadSettingsIntoUI();
             ApplySettingsToRuntime(defaultSettings);
+            RefreshDeviceList(); // the default microphone may differ from the one that was selected
             (System.Windows.Application.Current as App)?.UpdateTrayIconState();
             ShowTemporaryStatus("Settings have been reset to factory defaults.");
         }
@@ -4274,7 +3671,6 @@ public partial class MainWindow : Window
             return;
         }
 
-        _modalSequenceId++;
         _pendingModalConfirmAction = null;
         tbModalTitle.Text = title;
         tbModalMessage.Text = message;
@@ -4306,7 +3702,6 @@ public partial class MainWindow : Window
             return;
         }
 
-        _modalSequenceId++;
         _pendingModalConfirmAction = onConfirm;
         tbModalTitle.Text = title;
         tbModalMessage.Text = message;
@@ -4334,56 +3729,11 @@ public partial class MainWindow : Window
         {
             HideWarningSurfaceImmediate();
         }
-
-        borderModalOverlay.BeginAnimation(UIElement.OpacityProperty, null);
-        borderModalOverlay.Visibility = Visibility.Visible;
         if (contentScrollViewer != null)
         {
             contentScrollViewer.IsEnabled = false;
         }
-
-        if (IsLoaded && IsVisible)
-        {
-            int seq = _modalSequenceId;
-            borderModalOverlay.Opacity = 0.0;
-            DoubleAnimation fadeIn = new DoubleAnimation(0.0, 1.0, UiMotion.Fast) { EasingFunction = UiMotion.Decelerate };
-            fadeIn.Completed += (_, _) =>
-            {
-                if (seq == _modalSequenceId)
-                {
-                    borderModalOverlay.BeginAnimation(UIElement.OpacityProperty, null);
-                    borderModalOverlay.Opacity = 1.0;
-                    if (modalCardScale != null)
-                    {
-                        modalCardScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-                        modalCardScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                        modalCardScale.ScaleX = 1.0;
-                        modalCardScale.ScaleY = 1.0;
-                    }
-                }
-            };
-            borderModalOverlay.BeginAnimation(UIElement.OpacityProperty, fadeIn);
-            if (modalCardScale != null)
-            {
-                modalCardScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-                modalCardScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                modalCardScale.ScaleX = 0.95;
-                modalCardScale.ScaleY = 0.95;
-                modalCardScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.95, 1.0, UiMotion.Fast) { EasingFunction = UiMotion.Decelerate });
-                modalCardScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.95, 1.0, UiMotion.Fast) { EasingFunction = UiMotion.Decelerate });
-            }
-        }
-        else
-        {
-            borderModalOverlay.Opacity = 1.0;
-            if (modalCardScale != null)
-            {
-                modalCardScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-                modalCardScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                modalCardScale.ScaleX = 1.0;
-                modalCardScale.ScaleY = 1.0;
-            }
-        }
+        UiModal.Show(borderModalOverlay, modalCardMove, animate: IsLoaded && IsVisible);
     }
 
     internal void CloseConfirmationModal(bool immediate = false)
@@ -4393,50 +3743,7 @@ public partial class MainWindow : Window
         {
             contentScrollViewer.IsEnabled = true;
         }
-        if (borderModalOverlay == null || borderModalOverlay.Visibility != Visibility.Visible) return;
-
-        int seq = ++_modalSequenceId;
-        if (immediate || !IsLoaded || !IsVisible)
-        {
-            borderModalOverlay.BeginAnimation(UIElement.OpacityProperty, null);
-            borderModalOverlay.Opacity = 0.0;
-            borderModalOverlay.Visibility = Visibility.Collapsed;
-            if (modalCardScale != null)
-            {
-                modalCardScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-                modalCardScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                modalCardScale.ScaleX = 1.0;
-                modalCardScale.ScaleY = 1.0;
-            }
-            return;
-        }
-
-        DoubleAnimation fadeOut = new DoubleAnimation(borderModalOverlay.Opacity, 0.0, UiMotion.Exit)
-        {
-            EasingFunction = UiMotion.Accelerate
-        };
-        fadeOut.Completed += (_, _) =>
-        {
-            if (seq == _modalSequenceId)
-            {
-                borderModalOverlay.BeginAnimation(UIElement.OpacityProperty, null);
-                borderModalOverlay.Opacity = 0.0;
-                borderModalOverlay.Visibility = Visibility.Collapsed;
-                if (modalCardScale != null)
-                {
-                    modalCardScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-                    modalCardScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                    modalCardScale.ScaleX = 1.0;
-                    modalCardScale.ScaleY = 1.0;
-                }
-            }
-        };
-        if (modalCardScale != null)
-        {
-            modalCardScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(modalCardScale.ScaleX, 0.96, UiMotion.Exit) { EasingFunction = UiMotion.Accelerate });
-            modalCardScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(modalCardScale.ScaleY, 0.96, UiMotion.Exit) { EasingFunction = UiMotion.Accelerate });
-        }
-        borderModalOverlay.BeginAnimation(UIElement.OpacityProperty, fadeOut);
+        UiModal.Hide(borderModalOverlay, animate: !immediate && IsLoaded && IsVisible);
     }
 
     private void MainWindow_ModalPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
@@ -4502,12 +3809,11 @@ public partial class MainWindow : Window
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
         _isMinimizing = false;
-        _isRestoring = false;
         CloseAppMenuAnimated(immediate: true);
         CloseSettingsWindow(immediate: true);
         CloseConfirmationModal(immediate: true);
         ClearThemeOverlay();
-        ResetRootTransformsToIdentity();
+        _fade?.Reset();
         base.OnClosing(e);
     }
 
@@ -4546,6 +3852,7 @@ public partial class MainWindow : Window
         _audioController.DevicesChanged -= AudioController_DevicesChanged;
         _audioController.WarningNotification -= AudioController_WarningNotification;
         TaskbarCreated = null;
+        UpdateFound = null;
 
         if (cbDevices != null && _dropDownOpenHandler != null)
         {

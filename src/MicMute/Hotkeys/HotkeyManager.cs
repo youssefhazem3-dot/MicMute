@@ -63,6 +63,10 @@ public class HotkeyManager : IDisposable
     private const int WM_SYSKEYUP = 0x0105;
     private const uint RIDEV_REMOVE = 0x00000001;
 
+    private const int MousePollMs = 4;
+    private const int HeldKeyPollMs = 16;
+    private const int HookRecoveryMs = 2000;
+
     private volatile HwndSource? _hwndSource;
     private readonly HotkeyState _state = new();
     private readonly HotkeyModifiers _hookModifiers = new();
@@ -87,13 +91,13 @@ public class HotkeyManager : IDisposable
     public const Key MouseXButton1Key = Key.Pa1;
     public const Key MouseXButton2Key = Key.OemClear;
 
-    public static bool IsMouseKey(Key key) => key is MouseMiddleKey or MouseXButton1Key or MouseXButton2Key;
-
     public static int ToVirtualKey(Key key) => key switch
     {
         MouseMiddleKey => 0x04,
         MouseXButton1Key => 0x05,
         MouseXButton2Key => 0x06,
+        // Placeholders WPF reports instead of the real key; they never arrive from the keyboard.
+        Key.System or Key.ImeProcessed or Key.DeadCharProcessed => 0,
         _ => KeyInterop.VirtualKeyFromKey(key)
     };
 
@@ -201,6 +205,20 @@ public class HotkeyManager : IDisposable
         (IsKeyDown(0x10) || IsKeyDown(0xA0) || IsKeyDown(0xA1) ? ModifierKeys.Shift : ModifierKeys.None) |
         (IsKeyDown(0x5B) || IsKeyDown(0x5C) ? ModifierKeys.Windows : ModifierKeys.None);
 
+    /// <summary>
+    /// Backup for the event-driven keyboard paths. It sleeps until a key event wakes it and samples the
+    /// key only while the shortcut is held, so a lost key-up cannot leave the shortcut stuck. Mouse
+    /// buttons are polled all the time: Windows can only report them together with every mouse movement,
+    /// which would wake the app far more often.
+    /// </summary>
+    private int NextPollDelay(int vk, bool isMouse)
+    {
+        if (vk == 0) return Timeout.Infinite;
+        if (isMouse) return MousePollMs;
+        if (_state.IsHeld) return HeldKeyPollMs;
+        return Volatile.Read(ref _hookId) == IntPtr.Zero ? HookRecoveryMs : Timeout.Infinite;
+    }
+
     private void PollLoop()
     {
         long lastHookRecoveryCheck = Environment.TickCount64;
@@ -233,15 +251,14 @@ public class HotkeyManager : IDisposable
                 if (!isMouse)
                 {
                     bool hookMissing = Volatile.Read(ref _hookId) == IntPtr.Zero;
-                    if (hookMissing && now - lastHookRecoveryCheck > 2000)
+                    if (hookMissing && now - lastHookRecoveryCheck >= HookRecoveryMs)
                     {
                         lastHookRecoveryCheck = now;
                         ScheduleHookRefresh();
                     }
                 }
 
-                int waitMs = vk == 0 ? Timeout.Infinite : (isMouse ? 4 : 16);
-                _pollWake.WaitOne(waitMs);
+                _pollWake.WaitOne(NextPollDelay(vk, isMouse));
             }
             catch (ObjectDisposedException)
             {
@@ -291,7 +308,8 @@ public class HotkeyManager : IDisposable
 
     private void InstallHook()
     {
-        if (IsDisposed || Volatile.Read(ref _hookId) != IntPtr.Zero) return;
+        // A mouse shortcut never needs the global keyboard hook.
+        if (IsDisposed || Volatile.Read(ref _hookId) != IntPtr.Zero || IsMouseVk(Volatile.Read(ref _currentVk))) return;
         Volatile.Write(ref _lastHookInstallAttemptTick, Environment.TickCount64);
         IntPtr installed = SetWindowsHookEx(WH_KEYBOARD_LL, _proc, GetModuleHandle(null), 0);
         if (installed != IntPtr.Zero)
@@ -307,7 +325,14 @@ public class HotkeyManager : IDisposable
         {
             int err = Marshal.GetLastWin32Error();
             DiagnosticLogger.LogWarning($"SetWindowsHookEx failed with Win32 error {err}");
+            try { _pollWake.Set(); } catch (ObjectDisposedException) { } // start the retry timer
         }
+    }
+
+    private void WakePollerFor(int vk, bool down)
+    {
+        if (!down || vk != Volatile.Read(ref _currentVk)) return;
+        try { _pollWake.Set(); } catch (ObjectDisposedException) { }
     }
 
     private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
@@ -326,6 +351,7 @@ public class HotkeyManager : IDisposable
                 int version = Volatile.Read(ref _bindingVersion);
                 if (_state.Observe(HotkeySource.Hook, vk, down, _hookModifiers.Current, timestamp))
                     QueueActivation(version);
+                WakePollerFor(vk, down);
                 if (!down && _state.ConsumeRelease())
                     QueueRelease(version);
             }
@@ -348,6 +374,7 @@ public class HotkeyManager : IDisposable
                 _rawModifiers.Observe(vk, down);
                 if (_state.Observe(HotkeySource.RawInput, vk, down, _rawModifiers.Current, unchecked((uint)GetMessageTime())))
                     QueueActivation(version);
+                WakePollerFor(vk, down);
                 if (!down && _state.ConsumeRelease())
                     QueueRelease(version);
                 long now = Environment.TickCount64;

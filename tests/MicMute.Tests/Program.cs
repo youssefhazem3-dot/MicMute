@@ -10,6 +10,12 @@ internal static class Program
     private static int Main(string[] args)
     {
         if (args.Length == 1 && args[0] == "--wait-fixture") { System.Threading.Thread.Sleep(300); return 0; }
+        if (args.Length > 2 && args[0] == "--echo-args")
+        {
+            System.IO.File.WriteAllText(args[1], string.Join("|", args.Skip(2)) + Environment.NewLine + "elevated=" + AdminManager.IsRunningAsAdmin());
+            return 0;
+        }
+        UiMotion.EnabledForTesting = true; // build servers usually have Windows' animations switched off
         string area = args.FirstOrDefault() ?? "all";
         int passed = 0, failed = 0;
         void Run(string name, Action test)

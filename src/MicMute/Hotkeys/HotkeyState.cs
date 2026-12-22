@@ -8,12 +8,21 @@ internal enum HotkeySource { Hook, RawInput }
 /// <summary>One press/release state shared by native events and physical polling.</summary>
 internal sealed class HotkeyState
 {
+    // An "up" sample this soon after a native press may simply be older than the press.
+    private const int StaleSampleMs = 40;
+    // Longer than the slowest keyboard repeat delay (1 s). See _rawConfirmed.
+    private const int UnconfirmedHoldMs = 1200;
+
     private readonly object _sync = new();
     private int _vk;
     private ModifierKeys _modifiers;
     private bool _held;
     private bool _pollConfirmedDown;
     private bool _pollNeedsRelease;
+    // False while only the keyboard hook reported the press. Another program (a remapper, for example)
+    // may then be swallowing the key, so Windows never shows it as down. Dropping the hold early would
+    // turn the key's auto-repeat into a second activation.
+    private bool _rawConfirmed;
     private bool _activeHold;
     private bool _releasedPending;
     private uint _lastEventTime;
@@ -28,6 +37,7 @@ internal sealed class HotkeyState
             _held = isCurrentlyDown;
             _pollConfirmedDown = isCurrentlyDown;
             _pollNeedsRelease = isCurrentlyDown;
+            _rawConfirmed = false;
             _activeHold = false;
             _releasedPending = false;
             _lastEventTime = timestamp;
@@ -46,6 +56,12 @@ internal sealed class HotkeyState
         }
     }
 
+    /// <summary>True from the press until the release; the poller only needs to run meanwhile.</summary>
+    public bool IsHeld
+    {
+        get { lock (_sync) return _held; }
+    }
+
     public bool ConsumeRelease()
     {
         lock (_sync)
@@ -61,6 +77,7 @@ internal sealed class HotkeyState
         lock (_sync)
         {
             if (_vk == 0 || vk != _vk) return false;
+            if (isDown && _held && source == HotkeySource.RawInput) _rawConfirmed = true;
             int elapsed = unchecked((int)(timestamp - _lastEventTime));
             // Native timestamps share the Windows tick clock. Ignore old packets, including
             // duplicates that arrive after another engine has already observed the release.
@@ -82,6 +99,7 @@ internal sealed class HotkeyState
             }
             if (_held) return false;
             _held = true;
+            _rawConfirmed = source == HotkeySource.RawInput;
             _pollConfirmedDown = false;
             // A mismatching first down consumes this hold too. Releasing a modifier while
             // V remains down must never turn Ctrl+V into a plain-V activation.
@@ -108,7 +126,7 @@ internal sealed class HotkeyState
                 // initial stale-up snapshot cannot release a native-owned press.
                 // But once the key is confirmed down OR sufficient time has elapsed
                 // (past any initial stale snapshot), an up sample must clear the hold.
-                if (_held && (_pollConfirmedDown || timeSinceEvent >= 40))
+                if (_held && (_pollConfirmedDown || timeSinceEvent >= (_rawConfirmed ? StaleSampleMs : UnconfirmedHoldMs)))
                 {
                     _held = false;
                     _lastEventTime = timestamp;
@@ -129,7 +147,7 @@ internal sealed class HotkeyState
             }
             // The opposite race exists after a native keyup: wait for an actual up sample
             // before accepting another poll-only press. Native presses still work immediately.
-            if (_pollNeedsRelease && timeSinceEvent < 40) return false;
+            if (_pollNeedsRelease && timeSinceEvent < StaleSampleMs) return false;
             _pollNeedsRelease = false;
             _held = _pollConfirmedDown = true;
             _lastEventTime = timestamp;

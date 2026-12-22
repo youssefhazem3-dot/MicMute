@@ -63,8 +63,14 @@ public static class UpdateManager
     public const string LatestReleaseApiUrl = $"https://api.github.com/repos/{RepositoryOwner}/{RepositoryName}/releases/latest";
     public const string ReleasesPageUrl = $"https://github.com/{RepositoryOwner}/{RepositoryName}/releases/latest";
     private const long StandaloneSizeThresholdBytes = 15L * 1024L * 1024L;
+    private const string StageDirectoryPrefix = "MicMute-Update-";
+    private static readonly TimeSpan DownloadStallTimeout = TimeSpan.FromSeconds(30);
 
-    private static readonly HttpClient SharedHttpClient = CreateHttpClient();
+    /// <summary>Relaunch without reapplying "Always Start Muted/Live": the user may be in a call.</summary>
+    public const string KeepMicStateFlag = "--keep-mic-state";
+    /// <summary>The helper only needed administrator rights to replace the file; MicMute itself did not have them.</summary>
+    public const string RelaunchUnelevatedFlag = "--relaunch-unelevated";
+    public const string UpdateFailedFlag = "--update-failed";
 
     private static HttpClient CreateHttpClient()
     {
@@ -328,7 +334,9 @@ public static class UpdateManager
     {
         Version currentVersion = GetCurrentVersion();
         string localDisplay = GetCurrentVersionDisplay();
-        HttpClient http = client ?? SharedHttpClient;
+        // Checks are hours apart, so the connection is released afterwards instead of being kept in memory.
+        using HttpClient? ownClient = client == null ? CreateHttpClient() : null;
+        HttpClient http = client ?? ownClient!;
 
         try
         {
@@ -369,11 +377,17 @@ public static class UpdateManager
         HttpClient? client = null,
         CancellationToken cancellationToken = default)
     {
-        HttpClient http = client ?? SharedHttpClient;
         string remoteDisplay = $"{update.LatestVersion.Major}.{update.LatestVersion.Minor}.{update.LatestVersion.Build}";
+        if (string.IsNullOrWhiteSpace(update.ChecksumsUrl))
+        {
+            throw new InvalidDataException($"v{remoteDisplay} was published without checksums, so it cannot be verified.");
+        }
+
+        using HttpClient? ownClient = client == null ? CreateHttpClient() : null;
+        HttpClient http = client ?? ownClient!;
         string stageRoot = Path.Combine(
             Path.GetTempPath(),
-            $"MicMute-Update-{remoteDisplay}-{Guid.NewGuid():N}");
+            $"{StageDirectoryPrefix}{remoteDisplay}-{Guid.NewGuid():N}");
         Directory.CreateDirectory(stageRoot);
 
         try
@@ -401,9 +415,17 @@ public static class UpdateManager
 
                 byte[] buffer = new byte[32768];
                 long lastReportTicks = 0;
-                int bytesRead;
-                while ((bytesRead = await netStream.ReadAsync(buffer.AsMemory(0, buffer.Length), cancellationToken).ConfigureAwait(false)) > 0)
+                using var stallCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                while (true)
                 {
+                    int bytesRead;
+                    stallCts.CancelAfter(DownloadStallTimeout); // restarts with every block received
+                    try { bytesRead = await netStream.ReadAsync(buffer.AsMemory(0, buffer.Length), stallCts.Token).ConfigureAwait(false); }
+                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                    {
+                        throw new IOException("The download stopped responding.");
+                    }
+                    if (bytesRead <= 0) break;
                     await fileStream.WriteAsync(buffer.AsMemory(0, bytesRead), cancellationToken).ConfigureAwait(false);
                     received += bytesRead;
 
@@ -420,24 +442,24 @@ public static class UpdateManager
                 }
             }
 
-            // Verify SHA-256 checksum if SHA256SUMS.txt is published with the release
-            if (!string.IsNullOrWhiteSpace(update.ChecksumsUrl))
+            // Never install anything that could not be checked against the published SHA-256.
+            progress?.Report(new UpdateProgress(UpdatePhase.Verifying, -1, 0, 0, $"Verifying v{remoteDisplay}..."));
+            string? expectedHash = null;
+            using (HttpResponseMessage sumResponse = await http.GetAsync(update.ChecksumsUrl, cancellationToken).ConfigureAwait(false))
             {
-                progress?.Report(new UpdateProgress(UpdatePhase.Verifying, -1, 0, 0, $"Verifying v{remoteDisplay}..."));
-                using HttpResponseMessage sumResponse = await http.GetAsync(update.ChecksumsUrl, cancellationToken).ConfigureAwait(false);
                 if (sumResponse.IsSuccessStatusCode)
                 {
                     string sumsText = await sumResponse.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                    string? expectedHash = ParseSha256Sum(sumsText, update.AssetName);
-                    if (!string.IsNullOrWhiteSpace(expectedHash))
-                    {
-                        string actualHash = ComputeFileSha256(downloadedAssetPath);
-                        if (!string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase))
-                        {
-                            throw new InvalidDataException("Downloaded update failed SHA-256 integrity verification.");
-                        }
-                    }
+                    expectedHash = ParseSha256Sum(sumsText, update.AssetName);
                 }
+            }
+            if (expectedHash == null)
+            {
+                throw new InvalidDataException("The update's checksum could not be read, so it was not installed.");
+            }
+            if (!string.Equals(ComputeFileSha256(downloadedAssetPath), expectedHash, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException("Downloaded update failed SHA-256 integrity verification.");
             }
 
             // Extract MicMute.exe from ZIP or validate direct executable
@@ -531,6 +553,7 @@ public static class UpdateManager
             Environment.ProcessId,
             showWindow,
             previousVersion);
+        if (needsElevation) args += " " + RelaunchUnelevatedFlag;
 
         var startInfo = new ProcessStartInfo
         {
@@ -594,23 +617,19 @@ public static class UpdateManager
 
         try
         {
-            string launchArgs = showWindow ? "--show" : "--minimized";
-            if (!string.IsNullOrWhiteSpace(stagedDir))
+            string launchArgs = BuildRelaunchArguments(showWindow, stagedDir, replaced, previousVersion);
+            bool unelevated = UiBehavior.HasArgument(args, RelaunchUnelevatedFlag);
+            if (!unelevated || !ShellLauncher.TryStartAsDesktopUser(targetExePath, launchArgs))
             {
-                launchArgs += $" --cleanup-update \"{stagedDir.Replace("\"", "\\\"")}\"";
+                using Process? relaunched = Process.Start(new ProcessStartInfo
+                {
+                    // Explorer always runs with the user's normal rights, but cannot pass arguments on.
+                    FileName = unelevated ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe") : targetExePath,
+                    Arguments = unelevated ? $"\"{targetExePath}\"" : launchArgs,
+                    UseShellExecute = false,
+                    WorkingDirectory = Path.GetDirectoryName(targetExePath) ?? string.Empty
+                });
             }
-            if (replaced)
-            {
-                launchArgs += $" --updated-from \"{(!string.IsNullOrWhiteSpace(previousVersion) ? previousVersion : "previous")}\"";
-            }
-
-            using Process? relaunched = Process.Start(new ProcessStartInfo
-            {
-                FileName = targetExePath,
-                Arguments = launchArgs,
-                UseShellExecute = false,
-                WorkingDirectory = Path.GetDirectoryName(targetExePath) ?? string.Empty
-            });
         }
         catch (Exception ex)
         {
@@ -618,6 +637,18 @@ public static class UpdateManager
         }
 
         return true;
+    }
+
+    internal static string BuildRelaunchArguments(bool showWindow, string stagedDir, bool replaced, string? previousVersion)
+    {
+        string launchArgs = (showWindow ? "--show " : "--minimized ") + KeepMicStateFlag;
+        if (!string.IsNullOrWhiteSpace(stagedDir))
+        {
+            launchArgs += $" --cleanup-update \"{stagedDir.Replace("\"", "\\\"")}\"";
+        }
+        return launchArgs + (replaced
+            ? $" --updated-from \"{(!string.IsNullOrWhiteSpace(previousVersion) ? previousVersion : "previous")}\""
+            : " " + UpdateFailedFlag);
     }
 
     public static bool ReplaceExecutableWithRetry(string sourceExePath, string targetExePath, int maxAttempts = 25, int retryDelayMs = 200)
@@ -631,35 +662,22 @@ public static class UpdateManager
         }
 
         string backupPath = targetExePath + ".update.bak";
+        bool originalInBackup = false; // true while the backup is the last working copy
         for (int attempt = 0; attempt < maxAttempts; attempt++)
         {
             try
             {
-                if (File.Exists(backupPath))
-                {
-                    try { File.Delete(backupPath); } catch { }
-                }
+                RestoreOriginal();
 
                 bool hadExisting = File.Exists(targetExePath);
                 if (hadExisting)
                 {
                     File.Move(targetExePath, backupPath, overwrite: true);
+                    originalInBackup = true;
                 }
 
-                try
-                {
-                    File.Copy(sourceExePath, targetExePath, overwrite: true);
-                }
-                catch
-                {
-                    // Restore original executable if copy failed mid-way
-                    if (hadExisting && File.Exists(backupPath) && !File.Exists(targetExePath))
-                    {
-                        try { File.Move(backupPath, targetExePath, overwrite: true); } catch { }
-                    }
-                    throw;
-                }
-
+                File.Copy(sourceExePath, targetExePath, overwrite: true);
+                originalInBackup = false;
                 if (File.Exists(backupPath))
                 {
                     try { File.Delete(backupPath); } catch { }
@@ -676,7 +694,19 @@ public static class UpdateManager
             }
         }
 
+        try { RestoreOriginal(); }
+        catch (Exception ex) { DiagnosticLogger.LogError("The previous MicMute.exe is still in " + backupPath, ex); }
         return false;
+
+        // Puts the working copy back after a failed attempt, replacing any partly copied file.
+        void RestoreOriginal()
+        {
+            if (File.Exists(backupPath) && (originalInBackup || !File.Exists(targetExePath)))
+            {
+                File.Move(backupPath, targetExePath, overwrite: true);
+            }
+            originalInBackup = false;
+        }
     }
 
     public static bool TryGetCleanupDirectory(string[]? args, out string directory)
@@ -687,21 +717,7 @@ public static class UpdateManager
 
     public static void ScheduleCleanupDirectory(string? directoryPath)
     {
-        if (string.IsNullOrWhiteSpace(directoryPath)) return;
-
-        // Safety guard: only ever clean directories inside Temp starting with MicMute-Update-
-        string tempRoot = Path.GetFullPath(Path.GetTempPath());
-        string fullDir;
-        try { fullDir = Path.GetFullPath(directoryPath); }
-        catch { return; }
-
-        string dirName = Path.GetFileName(fullDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-        if (!fullDir.StartsWith(tempRoot, StringComparison.OrdinalIgnoreCase) ||
-            !dirName.StartsWith("MicMute-Update-", StringComparison.OrdinalIgnoreCase))
-        {
-            return;
-        }
-
+        if (!TryGetStageDirectory(directoryPath, out string fullDir)) return;
         _ = Task.Run(async () =>
         {
             for (int attempt = 0; attempt < 15; attempt++)
@@ -718,6 +734,37 @@ public static class UpdateManager
                 }
             }
         });
+    }
+
+    /// <summary>Safety guard: only ever delete directories inside Temp that the updater created.</summary>
+    private static bool TryGetStageDirectory(string? directoryPath, out string fullDir)
+    {
+        fullDir = string.Empty;
+        if (string.IsNullOrWhiteSpace(directoryPath)) return false;
+        try { fullDir = Path.GetFullPath(directoryPath); }
+        catch { return false; }
+        string dirName = Path.GetFileName(fullDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        return fullDir.StartsWith(Path.GetFullPath(Path.GetTempPath()), StringComparison.OrdinalIgnoreCase)
+            && dirName.StartsWith(StageDirectoryPrefix, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Deletes a downloaded update that will not be installed, for example after a declined UAC prompt.</summary>
+    public static void DiscardStagedUpdate(string? stagedExePath)
+    {
+        if (TryGetStageDirectory(Path.GetDirectoryName(stagedExePath), out string directory)) TryDeleteDirectoryQuietly(directory);
+    }
+
+    /// <summary>Older versions left a full download in Temp whenever an update did not finish.</summary>
+    public static void DeleteAbandonedStages()
+    {
+        try
+        {
+            foreach (string directory in Directory.EnumerateDirectories(Path.GetTempPath(), StageDirectoryPrefix + "*"))
+            {
+                if (DateTime.UtcNow - Directory.GetLastWriteTimeUtc(directory) > TimeSpan.FromDays(1)) TryDeleteDirectoryQuietly(directory);
+            }
+        }
+        catch (Exception ex) { DiagnosticLogger.LogWarning("Could not clean up old update downloads: " + ex.Message); }
     }
 
     private static bool TryGetArgumentValue(string[]? args, string flag, out string value)
