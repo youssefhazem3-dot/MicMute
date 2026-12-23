@@ -31,6 +31,8 @@ static class UiCases
         test(nameof(HeroButtonMatchesAppLogoGeometryAndStateTriggers), HeroButtonMatchesAppLogoGeometryAndStateTriggers);
         test(nameof(AudioFeedbackLoadsDiscordChimesAndSynthesizesFallback), AudioFeedbackLoadsDiscordChimesAndSynthesizesFallback);
         test(nameof(AdaptiveMaxHeightAdaptsToTaskbarAndScreenSize), AdaptiveMaxHeightAdaptsToTaskbarAndScreenSize);
+        test("alert: the switch is saved, and rests while MicMute runs as administrator", BlockedAlertSwitch);
+        test("memory: the sounds are only loaded while they are switched on", SoundsAreLoadedWhenNeeded);
         test(nameof(CentersWindowInVisibleWorkAreaAboveTaskbar), CentersWindowInVisibleWorkAreaAboveTaskbar);
         test(nameof(CentersWindowWhenContentFitsWithoutClipping), CentersWindowWhenContentFitsWithoutClipping);
         test(nameof(ClampsWindowBoundsWithinWorkArea), ClampsWindowBoundsWithinWorkArea);
@@ -379,7 +381,7 @@ static class UiCases
         var settingsWindow = (System.Windows.Window)System.Windows.Markup.XamlReader.Parse(settingsXaml);
         try
         {
-            foreach (string name in new[] { "cbEnableOsd", "txtOsdDuration", "cbSoundFeedback", "sliderSoundVolume", "txtSoundVolume", "cbStartup", "cbStartMinimized", "cbRunAsAdmin", "btnResetData", "tbStoragePath", "settingsScrollViewer" })
+            foreach (string name in new[] { "cbEnableOsd", "txtOsdDuration", "cbSoundFeedback", "sliderSoundVolume", "txtSoundVolume", "cbStartup", "cbStartMinimized", "cbRunAsAdmin", "cbBlockedAlert", "btnResetData", "tbStoragePath", "settingsScrollViewer" })
                 Check.True(settingsWindow.FindName(name) != null, "missing named control on SettingsWindow: " + name);
             Check.True(settingsWindow.FindName("settingsScrollViewer") is System.Windows.Controls.ScrollViewer, "settingsScrollViewer must be a ScrollViewer");
         }
@@ -1011,6 +1013,53 @@ static class UiCases
         {
             window.Close();
         }
+    }
+
+    private static void SoundsAreLoadedWhenNeeded()
+    {
+        bool Loaded() => typeof(AudioFeedback).GetField("_mutePlayer", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null) != null;
+        AppSettings before = SettingsManager.Load();
+        SettingsManager.Save(before with { PlaySoundFeedback = false });
+        AudioFeedback.Dispose();
+        using var audio = TestAudio.WithoutMicrophone();
+        var window = new MainWindow(audio);
+        try
+        {
+            Check.True(!Loaded(), "switched off at the start");
+            window.sliderSoundVolume.Value = 40;
+            Check.True(!Loaded(), "the volume alone needs no sounds");
+            window.cbSoundFeedback.IsChecked = true;
+            Check.True(Loaded(), "ready before the first mute");
+            window.cbSoundFeedback.IsChecked = false;
+            Check.True(!Loaded(), "given back when switched off");
+        }
+        finally
+        {
+            window.Close();
+            SettingsManager.Save(before);
+        }
+    }
+
+    private static void BlockedAlertSwitch()
+    {
+        using var audio = TestAudio.WithoutMicrophone();
+        var window = new MainWindow(audio);
+        try
+        {
+            Check.Equal(true, window.cbBlockedAlert.IsChecked, "on by default");
+            window.cbBlockedAlert.IsChecked = false;
+            Check.True(!SettingsManager.Load().WarnWhenBlocked, "off must be saved");
+            window.cbBlockedAlert.IsChecked = true;
+            Check.True(SettingsManager.Load().WarnWhenBlocked, "on must be saved");
+
+            var update = typeof(MainWindow).GetMethod("UpdateBlockedAlert", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            var row = window.SettingsPopupWindow.panelBlockedAlert;
+            update.Invoke(window, new object[] { SettingsManager.Load() with { RunAsAdmin = true } });
+            Check.True(!row.IsEnabled && row.Opacity < 0.5, "nothing is blocked for an administrator");
+            update.Invoke(window, new object[] { SettingsManager.Load() with { RunAsAdmin = false } });
+            Check.True(row.IsEnabled && row.Opacity == 1.0);
+        }
+        finally { window.Close(); }
     }
 
     private static void InputBoxesSupportEscapeKeyToRevertAndLoseFocus()
@@ -2800,6 +2849,7 @@ static class UiCases
             var rawMuteField = typeof(AudioFeedback).GetField("_rawMuteWavBytes",
                 System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
             Check.True(mutePlayerField != null && rawMuteField != null, "AudioFeedback fields must exist");
+            AudioFeedback.Initialize();
             AudioFeedback.SetVolume(80);
             var playerAt80 = mutePlayerField!.GetValue(null);
             AudioFeedback.SetVolume(55);
@@ -3032,7 +3082,7 @@ static class UiCases
                 window.btnStateToggle, window.btnAppMenu, window.btnTitleTheme, window.btnMin, window.btnCls, window.cbDevices, window.btnSettingsToggle,
                 window.btnMenuStartupState, window.btnMenuSyncAllMics, window.btnMenuLockMute, window.btnMenuCheckUpdates, window.btnMenuAbout,
                 window.cbEnableOsd, window.sliderOsdDuration, window.txtOsdDuration, window.cbSoundFeedback, window.sliderSoundVolume, window.txtSoundVolume,
-                window.cbStartup, window.cbStartMinimized, window.cbRunAsAdmin
+                window.cbStartup, window.cbStartMinimized, window.cbRunAsAdmin, window.cbBlockedAlert
             };
             foreach (var control in controls)
             {

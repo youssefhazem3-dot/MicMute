@@ -52,7 +52,7 @@ If Windows blocks the downloaded file, right-click `MicMute.exe`, open **Propert
 **Shortcut**
 - Any key, key combination or mouse button (middle, 4 and 5), in every app and in games. The key still reaches the app you are using.
 - **Toggle** mode, or **Hold** mode for push-to-talk and push-to-mute. Letting go always returns to the state from before.
-- **Run as administrator** makes the shortcut work over elevated windows and protected games.
+- **Run as administrator** makes the shortcut work over elevated windows and protected games. Without it, MicMute tells you when a window such as Task Manager blocks the shortcut.
 
 **Safe muting**
 - If you are muted and plug in or switch to another microphone, that one is muted too.

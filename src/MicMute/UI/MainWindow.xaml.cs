@@ -24,6 +24,8 @@ public partial class MainWindow : Window
 {
     private readonly AudioController _audioController;
     private HotkeyManager? _hotkeyManager;
+    private AdminWindowWatcher? _adminWindowWatcher;
+    private bool _blockedShortcutReported;
     private bool _isRecordingHotkey;
     private bool _isUpdatingDeviceList;
     private bool _isInitialized;
@@ -56,6 +58,8 @@ public partial class MainWindow : Window
     public event EventHandler? TaskbarColorsChanged;
     /// <summary>Raised with the new version when an automatic check finds an update.</summary>
     public event EventHandler<string>? UpdateFound;
+    /// <summary>Raised at most once per start: an administrator window hides the shortcut from MicMute.</summary>
+    public event EventHandler? ShortcutBlocked;
 
     internal System.Windows.Controls.Button btnStateToggle = null!;
     internal TextBlock tbStatusText = null!;
@@ -128,6 +132,7 @@ public partial class MainWindow : Window
     internal System.Windows.Controls.CheckBox cbStartMinimized = null!;
     internal System.Windows.Controls.CheckBox cbLightMode = null!;
     internal System.Windows.Controls.CheckBox cbRunAsAdmin = null!;
+    internal System.Windows.Controls.CheckBox cbBlockedAlert = null!;
     internal System.Windows.Controls.CheckBox cbSoundFeedback = null!;
     internal TextBlock tbStoragePath = null!;
     internal Border borderWarning = null!;
@@ -466,6 +471,7 @@ public partial class MainWindow : Window
             cbStartup = _settingsWindow.cbStartup;
             cbStartMinimized = _settingsWindow.cbStartMinimized;
             cbRunAsAdmin = _settingsWindow.cbRunAsAdmin;
+            cbBlockedAlert = _settingsWindow.cbBlockedAlert;
             cbSoundFeedback = _settingsWindow.cbSoundFeedback;
             panelSoundVolume = _settingsWindow.panelSoundVolume;
             sliderSoundVolume = _settingsWindow.sliderSoundVolume;
@@ -649,6 +655,8 @@ public partial class MainWindow : Window
             cbRunAsAdmin.Checked += CbRunAsAdmin_Checked;
             cbRunAsAdmin.Unchecked += CbRunAsAdmin_Unchecked;
         }
+        cbBlockedAlert.Checked += (_, _) => SaveBlockedAlert(true);
+        cbBlockedAlert.Unchecked += (_, _) => SaveBlockedAlert(false);
         if (cbSoundFeedback != null)
         {
             cbSoundFeedback.Checked += CbSoundFeedback_Checked;
@@ -774,6 +782,8 @@ public partial class MainWindow : Window
             ChangeWindowMessageFilterEx(hwnd, (uint)WM_SHOWME, 1, IntPtr.Zero);
             ChangeWindowMessageFilter((uint)WM_TASKBARCREATED, 1);
             ChangeWindowMessageFilterEx(hwnd, (uint)WM_TASKBARCREATED, 1, IntPtr.Zero);
+            // For the whole program: WPF's own hidden window needs it too, to notice the animation setting.
+            ChangeWindowMessageFilter(WM_SETTINGCHANGE, 1);
         }
         catch (Exception ex)
         {
@@ -819,6 +829,8 @@ public partial class MainWindow : Window
         _hotkeyManager.HotkeyReleased += HotkeyManager_HotkeyReleased;
         AppSettings appSettings = SettingsManager.Load();
         RegisterGlobalHotkey(appSettings.Hotkey, appSettings.HotkeyModifiers);
+        _adminWindowWatcher = new AdminWindowWatcher(Dispatcher, OnShortcutBlocked, () => _hotkeyManager?.LastKeyTick ?? 0);
+        UpdateBlockedAlert(appSettings);
         ApplyAdaptiveScreenConstraints(isInitialPlacement: true);
     }
 
@@ -1131,6 +1143,8 @@ public partial class MainWindow : Window
             {
                 cbRunAsAdmin.IsChecked = appSettings.RunAsAdmin;
             }
+            cbBlockedAlert.IsChecked = appSettings.WarnWhenBlocked;
+            UpdateBlockedAlert(appSettings);
             if (cbSoundFeedback != null)
             {
                 cbSoundFeedback.IsChecked = appSettings.PlaySoundFeedback;
@@ -1147,6 +1161,7 @@ public partial class MainWindow : Window
             }
             UpdateSoundVolumeUiState(appSettings.PlaySoundFeedback);
             AudioFeedback.SetVolume(appSettings.SoundVolume);
+            AudioFeedback.SetEnabled(appSettings.PlaySoundFeedback);
             SetLightMode(appSettings.LightMode);
             DisplayHotkey(appSettings.Hotkey, appSettings.HotkeyModifiers);
             UpdatePowerModeUi(appSettings);
@@ -2856,6 +2871,7 @@ public partial class MainWindow : Window
         }
         var currentSettings = SettingsManager.Load();
         SettingsManager.Save(currentSettings with { RunAsAdmin = true });
+        UpdateBlockedAlert(SettingsManager.Load());
         StartupManager.SetStartup(currentSettings.RunOnStartup, runAsAdmin: true);
 
         if (!AdminManager.IsRunningAsAdmin())
@@ -2888,13 +2904,43 @@ public partial class MainWindow : Window
         }
         var currentSettings = SettingsManager.Load();
         SettingsManager.Save(currentSettings with { RunAsAdmin = false });
+        UpdateBlockedAlert(SettingsManager.Load());
         StartupManager.SetStartup(currentSettings.RunOnStartup, runAsAdmin: false);
+    }
+
+    private void SaveBlockedAlert(bool warn)
+    {
+        if (!_isInitialized || _isReloadingSettings) return;
+        SettingsManager.Save(SettingsManager.Load() with { WarnWhenBlocked = warn });
+        UpdateBlockedAlert(SettingsManager.Load());
+    }
+
+    /// <summary>With administrator rights nothing is ever blocked, so the alert has nothing to do.</summary>
+    private void UpdateBlockedAlert(AppSettings settings)
+    {
+        SetPanelDimmedState(_settingsWindow?.panelBlockedAlert, !settings.RunAsAdmin);
+        if (settings.WarnWhenBlocked && !_blockedShortcutReported && !AdminManager.IsRunningAsAdmin()) _adminWindowWatcher?.Start();
+        else _adminWindowWatcher?.Stop();
+    }
+
+    private void OnShortcutBlocked()
+    {
+        _blockedShortcutReported = true;
+        ShortcutBlocked?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Opens Settings at the switch that lets the shortcut work everywhere.</summary>
+    internal void ShowAdminSetting()
+    {
+        OpenSettingsWindow();
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => cbBlockedAlert.BringIntoView()));
     }
 
     private void CbSoundFeedback_Checked(object sender, RoutedEventArgs e)
     {
         if (!_isInitialized || _isReloadingSettings) return;
         SettingsManager.Save(SettingsManager.Load() with { PlaySoundFeedback = true });
+        AudioFeedback.SetEnabled(true);
         UpdateSoundVolumeUiState(true);
     }
 
@@ -2902,6 +2948,7 @@ public partial class MainWindow : Window
     {
         if (!_isInitialized || _isReloadingSettings) return;
         SettingsManager.Save(SettingsManager.Load() with { PlaySoundFeedback = false });
+        AudioFeedback.SetEnabled(false);
         UpdateSoundVolumeUiState(false);
     }
 
@@ -3489,6 +3536,7 @@ public partial class MainWindow : Window
         catch (Exception ex) { DiagnosticLogger.LogError("Error clearing window icons", ex); }
 
         base.OnClosed(e);
+        _adminWindowWatcher?.Dispose();
         if (_hotkeyManager != null)
         {
             _hotkeyManager.HotkeyPressed -= HotkeyManager_HotkeyPressed;

@@ -2,6 +2,14 @@
 
 Every change increments the app version by `+0.0.1` (`AssemblyVersion` & `AssemblyFileVersion` in `src/MicMute/AssemblyInfo.cs`).
 
+## v1.0.17 — 2026-12-23
+- **Blocked Shortcut Alert:**
+  - While a window with administrator rights is in front, such as Task Manager, Windows hides every key press from programs with normal rights, so the shortcut does nothing. MicMute now says so in a notification, once per start. Clicking it opens `Settings` at `Run as Administrator`, which makes the shortcut work there too.
+  - The new switch `Blocked Shortcut Alert` in `Settings` turns it off. With administrator rights nothing is blocked, so the switch rests.
+  - MicMute only hears from Windows that another window came to the front, never reads a key for this, and stops listening once it has told you.
+- **Less Memory Over Time:** MicMute no longer grows while it is used. Every mute left about 0.2 MB of garbage, and .NET waited for about the size of the processor's cache (often 32 MB or more) before cleaning up. It now does so after 4 MB: 60 mutes add under 2 MB instead of 12. The clean-up in the tray also runs when the window is minimized, and the sounds are only loaded while they are switched on.
+- **Fixes:** With administrator rights, the tray icon did not follow a change of the taskbar color. Notifications are signed "MicMute" instead of "MicMute.App".
+
 ## v1.0.16 — 2026-12-23
 - **One Look for Both Themes:**
   - The light and dark theme fill the same roles with the same steps in brightness, in neutral greys. Red means muted or destructive and nothing else. All colors come from `Theme.cs`: 21 instead of 55 names, shared by the windows, the mute popup and the tray menu.

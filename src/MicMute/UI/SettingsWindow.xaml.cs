@@ -65,6 +65,8 @@ public partial class SettingsWindow : Window
     internal System.Windows.Controls.CheckBox cbStartup = null!;
     internal System.Windows.Controls.CheckBox cbStartMinimized = null!;
     internal System.Windows.Controls.CheckBox cbRunAsAdmin = null!;
+    internal Grid panelBlockedAlert = null!;
+    internal System.Windows.Controls.CheckBox cbBlockedAlert = null!;
 
     internal System.Windows.Controls.Button btnOpenFolder = null!;
     internal System.Windows.Controls.Button btnChangeFolder = null!;
@@ -160,6 +162,8 @@ public partial class SettingsWindow : Window
         cbStartup = (System.Windows.Controls.CheckBox)root.FindName("cbStartup");
         cbStartMinimized = (System.Windows.Controls.CheckBox)root.FindName("cbStartMinimized");
         cbRunAsAdmin = (System.Windows.Controls.CheckBox)root.FindName("cbRunAsAdmin");
+        panelBlockedAlert = (Grid)root.FindName("panelBlockedAlert");
+        cbBlockedAlert = (System.Windows.Controls.CheckBox)root.FindName("cbBlockedAlert");
 
         btnOpenFolder = (System.Windows.Controls.Button)root.FindName("btnOpenFolder");
         btnChangeFolder = (System.Windows.Controls.Button)root.FindName("btnChangeFolder");
@@ -258,6 +262,8 @@ public partial class SettingsWindow : Window
             && root.FindName("cbStartup") is System.Windows.Controls.CheckBox
             && root.FindName("cbStartMinimized") is System.Windows.Controls.CheckBox
             && root.FindName("cbRunAsAdmin") is System.Windows.Controls.CheckBox
+            && root.FindName("panelBlockedAlert") is Grid
+            && root.FindName("cbBlockedAlert") is System.Windows.Controls.CheckBox
             && root.FindName("btnOpenFolder") is System.Windows.Controls.Button
             && root.FindName("btnChangeFolder") is System.Windows.Controls.Button
             && root.FindName("btnResetData") is System.Windows.Controls.Button

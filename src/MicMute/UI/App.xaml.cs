@@ -432,7 +432,7 @@ public partial class App : System.Windows.Application
 
         try
         {
-            SetCurrentProcessExplicitAppUserModelID("MicMute.App");
+            SetCurrentProcessExplicitAppUserModelID("MicMute"); // also the name Windows shows on notifications
         }
         catch { }
 
@@ -486,6 +486,7 @@ public partial class App : System.Windows.Application
         _mainWindow.TaskbarCreated += MainWindow_TaskbarCreated;
         _mainWindow.TaskbarColorsChanged += (_, _) => UpdateTrayIconState();
         _mainWindow.UpdateFound += MainWindow_UpdateFound;
+        _mainWindow.ShortcutBlocked += MainWindow_ShortcutBlocked;
         if (!UiBehavior.ShouldStartMinimized(appSettings.StartMinimized, e.Args))
         {
             WindowFade.Present(_mainWindow);
@@ -505,23 +506,25 @@ public partial class App : System.Windows.Application
         }
         _mainWindow.Closing += MainWindow_Closing;
         _mainWindow.IsVisibleChanged += (_, _) => ScheduleMemoryRelease();
+        _mainWindow.StateChanged += (_, _) => ScheduleMemoryRelease();
         ScheduleMemoryRelease();
     }
 
     private DispatcherTimer? _memoryReleaseTimer;
+    private bool IsMainWindowAway => _mainWindow is { } window && (!window.IsVisible || window.WindowState == WindowState.Minimized);
 
     /// <summary>
     /// Building the windows leaves about 15 MB of garbage that .NET would keep, because an idle app never
-    /// triggers a collection. Hand it back to Windows once the app has settled in the tray.
+    /// triggers a collection. Hand it back to Windows once the app has settled in the tray or the taskbar.
     /// </summary>
     private void ScheduleMemoryRelease()
     {
         _memoryReleaseTimer?.Stop();
-        if (_mainWindow == null || _mainWindow.IsVisible) return;
+        if (!IsMainWindowAway) return;
         _memoryReleaseTimer ??= new DispatcherTimer(TimeSpan.FromSeconds(8), DispatcherPriority.ApplicationIdle, (_, _) =>
         {
             _memoryReleaseTimer!.Stop();
-            if (_mainWindow?.IsVisible == false)
+            if (IsMainWindowAway)
             {
                 System.Threading.Tasks.Task.Run(() => GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true));
             }
@@ -536,7 +539,20 @@ public partial class App : System.Windows.Application
     {
         if (_notifyIcon == null || _mainWindow?.IsVisible != false || _announcedUpdate == version) return;
         _announcedUpdate = version;
-        _notifyIcon.ShowBalloonTip(10_000, $"MicMute v{version} is available", "Click to see the update. Nothing is installed until you agree.", ToolTipIcon.Info);
+        Notify($"MicMute v{version} is available", "Click to see the update. Nothing is installed until you agree.", ToolTipIcon.Info, () => _mainWindow.OfferPendingUpdate());
+    }
+
+    private void MainWindow_ShortcutBlocked(object? sender, EventArgs e) =>
+        Notify("Your mute shortcut does not work here",
+            "This window runs as administrator, so Windows hides your key presses from MicMute. Click to change that in Settings.",
+            ToolTipIcon.Warning, () => _mainWindow?.ShowAdminSetting());
+
+    private Action? _notificationClicked;
+
+    private void Notify(string title, string text, ToolTipIcon icon, Action clicked)
+    {
+        _notificationClicked = clicked;
+        _notifyIcon?.ShowBalloonTip(10_000, title, text, icon);
     }
 
     private void MainWindow_TaskbarCreated(object? sender, EventArgs e)
@@ -559,7 +575,7 @@ public partial class App : System.Windows.Application
         _notifyIcon.BalloonTipClicked += (_, _) =>
         {
             ShowWindow();
-            _mainWindow?.OfferPendingUpdate();
+            _notificationClicked?.Invoke();
         };
         _notifyIcon.MouseClick += (_, e) =>
         {

@@ -10,7 +10,7 @@ namespace MicMute;
 public enum IconKind
 {
     Microphone, Keyboard, Settings, Popup, Sound, Power, Tray, Shield, Folder, Start, Together, Lock, Update, Info, Tag,
-    Sun, Moon, Check, Warning, Window, Quit
+    Sun, Moon, Check, Warning, Window, Quit, Bell
 }
 
 /// <summary>One icon of MicMute's own set, for example <c>&lt;m:AppIcon Kind="Lock" Width="16" Height="16" /&gt;</c>.</summary>
@@ -74,7 +74,8 @@ internal static class IconShapes
         [IconKind.Check] = (null, "M5 12.8l4.6 4.6L19.2 7.2"),
         [IconKind.Warning] = (null, "M12 4L2.8 19.8h18.4zM12 10.2v4.2M12 16.9h.01"),
         [IconKind.Window] = (null, "M5 4.5h14A2.5 2.5 0 0 1 21.5 7v10a2.5 2.5 0 0 1-2.5 2.5H5A2.5 2.5 0 0 1 2.5 17V7A2.5 2.5 0 0 1 5 4.5zM2.5 9.5h19"),
-        [IconKind.Quit] = (null, "M9.5 4h-3A2.5 2.5 0 0 0 4 6.5v11A2.5 2.5 0 0 0 6.5 20h3M15 8l4 4-4 4M19 12H9.5")
+        [IconKind.Quit] = (null, "M9.5 4h-3A2.5 2.5 0 0 0 4 6.5v11A2.5 2.5 0 0 0 6.5 20h3M15 8l4 4-4 4M19 12H9.5"),
+        [IconKind.Bell] = (null, "M12 3a5.8 5.8 0 0 0-5.8 5.8c0 5.4-2.2 7.4-2.2 7.4h16s-2.2-2-2.2-7.4A5.8 5.8 0 0 0 12 3zM10 20.2a2.4 2.4 0 0 0 4 0")
     };
 
     private static readonly Dictionary<IconKind, (Geometry? Solid, Geometry? Lines)> Parsed = new();

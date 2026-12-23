@@ -24,6 +24,9 @@ public sealed record AppSettings
 
     public bool RunAsAdmin { get; init; }
 
+    /// <summary>Tell the user once per start when an administrator window hides the shortcut from MicMute.</summary>
+    public bool WarnWhenBlocked { get; init; } = true;
+
     public bool PlaySoundFeedback { get; init; }
     /// <summary>Percentage of the current Windows volume; 100 plays as loud as everything else.</summary>
     public int SoundVolume { get; init; } = 100;

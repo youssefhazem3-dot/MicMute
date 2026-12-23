@@ -417,7 +417,7 @@
                                 <Separator Background="{DynamicResource LineBrush}" Margin="0,2,0,8" />
 
                                 <!-- Row 5: Run as Administrator -->
-                                <Grid>
+                                <Grid Margin="0,0,0,8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
@@ -454,6 +454,42 @@
                                               Grid.Column="2"
                                               Style="{DynamicResource ToggleSwitchStyle}"
                                               VerticalAlignment="Center" AutomationProperties.Name="Run as administrator" />
+                                </Grid>
+
+                                <Separator Background="{DynamicResource LineBrush}" Margin="0,2,0,8" />
+
+                                <!-- Row 6: Blocked Shortcut Alert -->
+                                <Grid x:Name="panelBlockedAlert">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <Border Grid.Column="0"
+                                            Width="28" Height="28"
+                                            CornerRadius="8"
+                                            SnapsToDevicePixels="False"
+                                            RenderOptions.EdgeMode="Unspecified"
+                                            Background="{DynamicResource ButtonBrush}"
+                                            Margin="0,0,9,0"
+                                            VerticalAlignment="Center">
+                                        <m:AppIcon Kind="Bell"
+                                                   Brush="{DynamicResource TextBrush}"
+                                                   Width="16" Height="16"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center" />
+                                    </Border>
+
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Blocked Shortcut Alert" Foreground="{DynamicResource TextBrush}" FontSize="{x:Static m:AppFont.Title}" FontWeight="SemiBold" />
+                                        <TextBlock Text="Warns you over elevated windows" Foreground="{DynamicResource SoftTextBrush}" FontSize="{x:Static m:AppFont.Small}" FontWeight="Normal" />
+                                    </StackPanel>
+
+                                    <CheckBox x:Name="cbBlockedAlert"
+                                              Grid.Column="2"
+                                              Style="{DynamicResource ToggleSwitchStyle}"
+                                              VerticalAlignment="Center" AutomationProperties.Name="Blocked shortcut alert" />
                                 </Grid>
                             </StackPanel>
                         </Border>

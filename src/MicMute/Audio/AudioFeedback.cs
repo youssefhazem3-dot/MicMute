@@ -22,6 +22,13 @@ public static class AudioFeedback
 
     public static int CurrentVolume => _volumePercent;
 
+    /// <summary>Loads the sounds, or gives their memory back while the user has them switched off.</summary>
+    public static void SetEnabled(bool enabled)
+    {
+        if (enabled) Initialize();
+        else if (_isInitialized) Dispose();
+    }
+
     public static void Initialize()
     {
         if (_isInitialized) return;
@@ -49,21 +56,12 @@ public static class AudioFeedback
     public static void SetVolume(int volumePercent)
     {
         int clamped = Math.Clamp(volumePercent, 0, 100);
-        bool needInit = false;
         lock (_initLock)
         {
-            if (_isInitialized && _volumePercent == clamped) return;
+            if (_volumePercent == clamped) return;
             _volumePercent = clamped;
-            if (_isInitialized)
-            {
-                ApplyVolumeLocked(clamped);
-            }
-            else
-            {
-                needInit = true;
-            }
+            if (_isInitialized) ApplyVolumeLocked(clamped); // otherwise Initialize uses it
         }
-        if (needInit) Initialize();
     }
 
     private static void ApplyVolumeLocked(int volumePercent)
@@ -155,7 +153,7 @@ public static class AudioFeedback
     }
 
     /// <summary>
-    /// Releases active audio streams and players on application shutdown.
+    /// Releases active audio streams and players, on exit or when the sounds are switched off.
     /// </summary>
     public static void Dispose()
     {

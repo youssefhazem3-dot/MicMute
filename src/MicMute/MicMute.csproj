@@ -49,6 +49,12 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Clean up after 4 MB of garbage. By default .NET waits for about the size of the processor's cache, often
+         32 MB or more, so an app that only shows a popup now and then would grow for hours. -->
+    <RuntimeHostConfigurationOption Include="System.GC.Gen0MaxBudget" Value="4194304" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
   </ItemGroup>
 

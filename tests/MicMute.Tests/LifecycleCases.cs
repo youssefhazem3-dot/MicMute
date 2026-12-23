@@ -13,6 +13,57 @@ internal static class LifecycleCases
         test("fix 7: the startup task has no time limit, ignores battery and runs at normal priority", StartupTaskSettings);
         test("fix 13: errors are written to a capped log, without repeats", ErrorsAreLogged);
         test("fix 13: a few errors are survived, a flood is not", ErrorBudgetIsLimited);
+        test("alert: a window that hides the shortcut is reported, and only such a window", BlockedShortcutIsReported);
+        test("memory: .NET is told to clean up early instead of waiting for the size of the processor's cache", GarbageStaysSmall);
+        test("alert: ordinary windows and MicMute's own never count as blocked", OrdinaryWindowsAreNotBlocked);
+    }
+
+    private static void GarbageStaysSmall()
+    {
+        // The app's own runtime settings; the tests run with theirs.
+        string file = System.IO.Path.Combine(AppContext.BaseDirectory, "MicMute.runtimeconfig.json");
+        Check.True(System.IO.File.Exists(file), "MicMute.runtimeconfig.json must be next to the tests");
+        using var settings = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(file));
+        var properties = settings.RootElement.GetProperty("runtimeOptions").GetProperty("configProperties");
+        Check.True(properties.GetProperty("System.GC.Gen0MaxBudget").GetInt64() is > 0 and <= 8 * 1024 * 1024);
+        Check.True(!properties.GetProperty("System.GC.Concurrent").GetBoolean(), "no thread just for cleaning up");
+    }
+
+    private static void BlockedShortcutIsReported()
+    {
+        IntPtr ordinary = 1, administrator = 2;
+        int reports = 0;
+        long lastKey = 0;
+        using var watcher = new AdminWindowWatcher(System.Windows.Threading.Dispatcher.CurrentDispatcher, () => reports++, () => lastKey, window => window == administrator);
+        void Stays(IntPtr window, IntPtr? later = null) { watcher.CameToFront(window); watcher.Look(later ?? window); }
+
+        Stays(ordinary);
+        Check.Equal(0, reports, "the shortcut works in ordinary windows");
+        Stays(administrator, later: ordinary);
+        Check.Equal(0, reports, "the window was only in front for a moment");
+        lastKey = Environment.TickCount64 + 1000;
+        Stays(administrator);
+        Check.Equal(0, reports, "a key arrived, so nothing is blocked");
+        lastKey = 0;
+        Stays(administrator);
+        Check.Equal(1, reports);
+
+        watcher.Start();
+        Check.True(watcher.IsWatching, "Windows must accept the request");
+        Stays(administrator);
+        Check.Equal(2, reports);
+        Check.True(!watcher.IsWatching, "nothing is watched any more once the user has been told");
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr GetShellWindow();
+
+    private static void OrdinaryWindowsAreNotBlocked()
+    {
+        Check.True(!AdminWindowWatcher.HasHigherRights(GetShellWindow()), "the desktop");
+        Check.True(!AdminWindowWatcher.HasHigherRights(IntPtr.Zero), "no window");
+        using var own = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("alert test") { WindowStyle = 0 });
+        Check.True(!AdminWindowWatcher.HasHigherRights(own.Handle), "MicMute's own window");
     }
 
     private static void InaccessibleInstanceCountsAsRunning()

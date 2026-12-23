@@ -71,6 +71,7 @@ public static class SettingsCodec
                 OsdPosition = GetString(root, "OsdPosition", defaults.OsdPosition),
                 LightMode = GetBoolean(root, "LightMode", defaults.LightMode),
                 RunAsAdmin = GetBoolean(root, "RunAsAdmin", defaults.RunAsAdmin),
+                WarnWhenBlocked = GetBoolean(root, "WarnWhenBlocked", defaults.WarnWhenBlocked),
                 PlaySoundFeedback = GetBoolean(root, "PlaySoundFeedback", defaults.PlaySoundFeedback),
                 SoundVolume = soundVolume,
                 HoldKeyMode = GetBoolean(root, "HoldKeyMode", defaults.HoldKeyMode),

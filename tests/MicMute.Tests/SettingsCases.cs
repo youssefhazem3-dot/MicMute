@@ -29,6 +29,7 @@ public static class SettingsCases
         test("power mode settings serialize, deserialize, and normalize within bounds", PowerModeSettingsSerializeDeserializeAndNormalize);
         test("OSD position serializes, deserializes, and normalizes to valid anchors", OsdPositionSettingsSerializeDeserializeAndNormalize);
         test("input: a key press never waits for settings that are being saved", ReadingNeverWaits);
+        test("alert: the warning is on until it is switched off, also with older settings files", BlockedAlertSetting);
         test("fix 6: a briefly locked settings file is waited for", LockedFileIsWaitedFor);
         test("fix 6: a file that stays locked is never overwritten by defaults", LockedFileIsPreserved);
         test("fix 6: a damaged settings file is restored from the previous version", DamagedFileIsRestored);
@@ -40,6 +41,13 @@ public static class SettingsCases
     }
 
     private static AppSettings Mine => new() { SelectedDeviceId = "my-mic", Hotkey = Key.Insert, StartupMuteMode = 1 };
+
+    private static void BlockedAlertSetting()
+    {
+        Check.True(new AppSettings().WarnWhenBlocked);
+        Check.True(SettingsCodec.Deserialize("{\"SelectedDeviceId\":\"\",\"RunAsAdmin\":false}").WarnWhenBlocked, "settings from v1.0.16");
+        Check.True(!SettingsCodec.Deserialize(SettingsCodec.Serialize(new AppSettings { WarnWhenBlocked = false })).WarnWhenBlocked, "it must stay off");
+    }
 
     private static void ReadingNeverWaits()
     {

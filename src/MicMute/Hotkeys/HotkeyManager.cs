@@ -37,11 +37,15 @@ public sealed class HotkeyManager : IDisposable
     private readonly HotkeyState _state = new();
     private readonly HotkeyModifiers _modifiers = new();
     private bool _keyboardEventsMissing;
+    private long _lastKeyTick;
 
     /// <summary>Raised on the input thread, so muting does not wait for the windows to finish drawing.</summary>
     public event Action? HotkeyPressed;
     /// <summary>Raised on the input thread once the shortcut is let go.</summary>
     public event Action? HotkeyReleased;
+
+    /// <summary>When any key was last seen (Environment.TickCount64). Only the time is kept, not the key.</summary>
+    public long LastKeyTick => Volatile.Read(ref _lastKeyTick);
 
     public HotkeyManager()
     {
@@ -166,6 +170,7 @@ public sealed class HotkeyManager : IDisposable
         uint size = (uint)buffer.Length;
         uint bytes = GetRawInputData(rawInput, RID_INPUT, ref MemoryMarshal.GetReference(buffer), ref size, (uint)RawKeyboardPacket.HeaderSize);
         if (!RawKeyboardPacket.TryRead(buffer, bytes, size, out int vk, out bool down)) return;
+        Volatile.Write(ref _lastKeyTick, Environment.TickCount64);
         _modifiers.Observe(vk, down);
         if (vk != binding.Vk) return;
         if (down && !_state.IsHeld) _modifiers.Synchronize(IsKeyDown);
