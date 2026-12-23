@@ -24,12 +24,12 @@ public sealed class SettingsStore : IDisposable
     private readonly string _appDirectory;
     private readonly string _locationPointerFile;
     private readonly Timer _saveTimer;
-    private AppSettings? _cachedSettings;
+    private volatile AppSettings? _cachedSettings; // never modified, only replaced
     private PendingSave? _pendingSave;
     private Exception? _lastSaveFailure;
     private string? _loadWarning;
     private bool _rescueBeforeSave;
-    private bool _disposed;
+    private volatile bool _disposed;
     private string? _activeFolder;
 
     public SettingsStore(string defaultAppDataFolder, string appDirectory)
@@ -65,8 +65,10 @@ public sealed class SettingsStore : IDisposable
         lock (_sync) return GetSettingsFilePathNoLock();
     }
 
+    /// <summary>The current settings. Never waits for a save in progress, so a key press can ask for them at any time.</summary>
     public AppSettings Load()
     {
+        if (!_disposed && _cachedSettings is { } cached) return cached;
         lock (_sync)
         {
             ThrowIfDisposed();

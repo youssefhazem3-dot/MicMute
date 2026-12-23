@@ -4,7 +4,6 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -16,7 +15,6 @@ using System.Windows.Interop;
 using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
@@ -44,9 +42,6 @@ public partial class MainWindow : Window
     private bool _hasInitialCentered;
     private double? _osdDurationBeforeEdit;
     private int? _soundVolumeBeforeEdit;
-    private int _themeTransitionVersion;
-    private static Dictionary<string, object>? _cachedLightTheme;
-    private static Dictionary<string, object>? _cachedDarkTheme;
     private int _updateCheckInFlight;
     private volatile bool _manualCheckRequested;
     private bool _isProgrammaticBoundsUpdate;
@@ -57,6 +52,8 @@ public partial class MainWindow : Window
     private DispatcherTimer? _periodicUpdateTimer;
 
     public event EventHandler? TaskbarCreated;
+    /// <summary>Windows switched between its light and dark colors.</summary>
+    public event EventHandler? TaskbarColorsChanged;
     /// <summary>Raised with the new version when an automatic check finds an update.</summary>
     public event EventHandler<string>? UpdateFound;
 
@@ -64,10 +61,8 @@ public partial class MainWindow : Window
     internal TextBlock tbStatusText = null!;
     internal Border? borderStatusCapsule;
     internal System.Windows.Shapes.Ellipse? dotStatus;
-    internal System.Windows.Shapes.Ellipse? dotGlowHalo;
     internal System.Windows.Controls.Button? btnTitleTheme;
-    internal System.Windows.Shapes.Path? pathTitleTheme;
-    internal System.Windows.Shapes.Path? titleBarIcon;
+    internal AppIcon? pathTitleTheme;
     internal System.Windows.Controls.Button? btnAppMenu;
     internal RotateTransform? appMenuChevronRot;
     internal System.Windows.Controls.Primitives.Popup? popupAppMenu;
@@ -138,7 +133,7 @@ public partial class MainWindow : Window
     internal Border borderWarning = null!;
     internal TextBlock tbWarningMessage = null!;
     internal Border borderWarningIcon = null!;
-    internal System.Windows.Shapes.Path pathWarningIcon = null!;
+    internal AppIcon pathWarningIcon = null!;
     internal ScrollViewer contentScrollViewer = null!;
     internal Grid? windowScaleHost;
     internal ScaleTransform? rootLayoutScaleTransform;
@@ -176,14 +171,11 @@ public partial class MainWindow : Window
     private bool _isMinimizing;
     private bool _isOpeningFromTray;
     private WindowFade? _fade;
+    private ThemeCrossfade? _themeCrossfade;
     /// <summary>The content rises this far into place. It stays inside the 14px margin, so nothing is cut off.</summary>
     private static readonly Vector ContentOffset = new(0, 8);
     private DipRect? _cachedWindowWorkArea;
 
-    private static readonly Geometry IconCheck = Freeze(Geometry.Parse("M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"));
-    private static readonly Geometry IconWarning = Freeze(Geometry.Parse("M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"));
-    private static readonly Geometry MoonIconGeometry = Freeze(Geometry.Parse("M21,12.79A9,9 0 1 1 11.21,3 7,7 0 0 0 21,12.79z"));
-    private static readonly Geometry SunIconGeometry = Freeze(Geometry.Parse("M12,7 A5,5 0 1 0 12,17 A5,5 0 1 0 12,7 Z M11,1 H13 V4 H11 Z M11,20 H13 V23 H11 Z M1,11 H4 V13 H1 Z M20,11 H23 V13 H20 Z M4.22,3.51 L5.64,4.93 L4.22,6.34 L2.81,4.93 Z M18.36,17.66 L19.78,19.07 L18.36,20.49 L16.95,19.07 Z M4.22,20.49 L5.64,19.07 L4.22,17.66 L2.81,19.07 Z M18.36,6.34 L19.78,4.93 L18.36,3.51 L16.95,4.93 Z"));
 
     private const int WM_DESTROY = 0x0002;
     private const int WM_SETTINGCHANGE = 0x001A;
@@ -191,6 +183,9 @@ public partial class MainWindow : Window
     private const int WM_DPICHANGED = 0x02E0;
     private const int WM_EXITSIZEMOVE = 0x0232;
     private const int WM_DEVICECHANGE = 0x0219;
+    private const int WM_POWERBROADCAST = 0x0218;
+    private const int PBT_APMRESUMESUSPEND = 0x0007;
+    private const int PBT_APMRESUMEAUTOMATIC = 0x0012;
     private const int WM_SYSCOMMAND = 0x0112;
     private const int SC_MINIMIZE = 0xF020;
     private const int SC_RESTORE = 0xF120;
@@ -258,20 +253,10 @@ public partial class MainWindow : Window
     [DllImport("shcore.dll")]
     private static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
 
-    private static T Freeze<T>(T freezable) where T : Freezable
-    {
-        if (freezable.CanFreeze)
-        {
-            freezable.Freeze();
-        }
-        return freezable;
-    }
-
     public MainWindow(AudioController audioController)
     {
         InitializeComponent();
         this.StateChanged += MainWindow_StateChanged;
-        this.Activated += (s, e) => { _hotkeyManager?.RefreshHook(); };
         this.PreviewMouseDown += MainWindow_PreviewMouseDown;
         this.PreviewKeyDown += MainWindow_ModalPreviewKeyDown;
         this.Deactivated += MainWindow_Deactivated;
@@ -351,11 +336,9 @@ public partial class MainWindow : Window
             btnStateToggle = (System.Windows.Controls.Button)root.FindName("btnStateToggle");
             tbStatusText = (TextBlock)root.FindName("tbStatusText");
             dotStatus = root.FindName("dotStatus") as System.Windows.Shapes.Ellipse;
-            dotGlowHalo = root.FindName("dotGlowHalo") as System.Windows.Shapes.Ellipse;
             borderStatusCapsule = root.FindName("borderStatusCapsule") as Border;
             btnTitleTheme = root.FindName("btnTitleTheme") as System.Windows.Controls.Button;
-            pathTitleTheme = root.FindName("pathTitleTheme") as System.Windows.Shapes.Path;
-            titleBarIcon = root.FindName("titleBarIcon") as System.Windows.Shapes.Path;
+            pathTitleTheme = root.FindName("pathTitleTheme") as AppIcon;
             btnAppMenu = root.FindName("btnAppMenu") as System.Windows.Controls.Button;
             appMenuChevronRot = root.FindName("appMenuChevronRot") as RotateTransform;
             popupAppMenu = root.FindName("popupAppMenu") as System.Windows.Controls.Primitives.Popup;
@@ -497,7 +480,7 @@ public partial class MainWindow : Window
             borderWarning = (Border)root.FindName("borderWarning");
             tbWarningMessage = (TextBlock)root.FindName("tbWarningMessage");
             borderWarningIcon = (Border)root.FindName("borderWarningIcon");
-            pathWarningIcon = (System.Windows.Shapes.Path)root.FindName("pathWarningIcon");
+            pathWarningIcon = (AppIcon)root.FindName("pathWarningIcon");
             contentScrollViewer = (ScrollViewer)root.FindName("contentScrollViewer");
             windowScaleHost = root.FindName("windowScaleHost") as Grid;
             rootLayoutScaleTransform = this.Resources["WindowContentScaleTransform"] as ScaleTransform;
@@ -551,8 +534,6 @@ public partial class MainWindow : Window
             if (btnSettingsToggle != null)
             {
                 btnSettingsToggle.Click += BtnSettingsToggle_Click;
-                btnSettingsToggle.MouseEnter += (_, _) => AnimateSettingsGear(isHovered: true, isOpen: _settingsWindow?.IsSettingsOpen == true);
-                btnSettingsToggle.MouseLeave += (_, _) => AnimateSettingsGear(isHovered: false, isOpen: _settingsWindow?.IsSettingsOpen == true);
             }
             if (_settingsWindow.btnOpenFolder != null) _settingsWindow.btnOpenFolder.Click += BtnOpenDataFolder_Click;
             if (_settingsWindow.btnChangeFolder != null) _settingsWindow.btnChangeFolder.Click += BtnChangeDataFolder_Click;
@@ -586,6 +567,7 @@ public partial class MainWindow : Window
             root.Resources = new ResourceDictionary();
             this.Content = content;
             if (rootBorder != null) _fade = new WindowFade(this, rootBorder, contentScrollViewer);
+            if (rootBorder != null && themeTransitionOverlay != null) _themeCrossfade = new ThemeCrossfade(this, rootBorder, themeTransitionOverlay);
             try { root.Close(); } catch { }
         }
 
@@ -754,7 +736,7 @@ public partial class MainWindow : Window
             {
                 CloseSettingsWindow(immediate: true);
                 CloseAppMenuAnimated(immediate: true);
-                ClearThemeOverlay();
+                _themeCrossfade?.Clear();
                 StopRepeatingAnimations();
             }
         };
@@ -765,10 +747,7 @@ public partial class MainWindow : Window
     {
         using Stream stream = typeof(MainWindow).Assembly.GetManifestResourceStream("MicMute.MainWindow.xaml")
             ?? throw new FileNotFoundException("Embedded MainWindow.xaml was not found.");
-        using StreamReader reader = new(stream);
-        string xaml = Regex.Replace(reader.ReadToEnd(), @"\s+x:Class=""[^""]+""", "");
-        xaml = Regex.Replace(xaml, @"\s+(Click|MouseLeftButtonDown|SelectionChanged|Checked|Unchecked|ValueChanged|LostFocus|KeyDown|TextChanged)=""[^""]+""", "");
-        Window root = (Window)XamlReader.Parse(xaml);
+        Window root = (Window)XamlReader.Load(stream);
         bool valid = root.FindName("btnStateToggle") is System.Windows.Controls.Button
             && root.FindName("tbStatusText") is TextBlock
             && root.FindName("cbDevices") is System.Windows.Controls.ComboBox
@@ -835,7 +814,7 @@ public partial class MainWindow : Window
 
         _hwndSource = HwndSource.FromHwnd(hwnd);
         _hwndSource?.AddHook(HwndMessageHook);
-        _hotkeyManager = new HotkeyManager(hwnd);
+        _hotkeyManager = new HotkeyManager();
         _hotkeyManager.HotkeyPressed += HotkeyManager_HotkeyPressed;
         _hotkeyManager.HotkeyReleased += HotkeyManager_HotkeyReleased;
         AppSettings appSettings = SettingsManager.Load();
@@ -1051,12 +1030,13 @@ public partial class MainWindow : Window
                 return _hIconBig;
             }
         }
-        else if (msg == WM_DEVICECHANGE || msg == 0x0218)
+        else if (msg == WM_DEVICECHANGE)
         {
-            if (msg == 0x0218)
-            {
-                _hotkeyManager?.RefreshHook();
-            }
+            TriggerDevicesChanged();
+        }
+        else if (msg == WM_POWERBROADCAST && wParam.ToInt32() is PBT_APMRESUMEAUTOMATIC or PBT_APMRESUMESUSPEND)
+        {
+            _hotkeyManager?.Refresh();
             TriggerDevicesChanged();
         }
         else if (msg == WM_SYSCOMMAND)
@@ -1104,6 +1084,8 @@ public partial class MainWindow : Window
         }
         else if (msg == WM_SETTINGCHANGE || msg == WM_DISPLAYCHANGE || msg == WM_DPICHANGED || msg == WM_EXITSIZEMOVE)
         {
+            if (msg == WM_SETTINGCHANGE && lParam != IntPtr.Zero && Marshal.PtrToStringUni(lParam) == "ImmersiveColorSet")
+                TaskbarColorsChanged?.Invoke(this, EventArgs.Empty);
             _cachedWindowWorkArea = null;
             ApplyAdaptiveScreenConstraints(isInitialPlacement: false);
         }
@@ -1274,12 +1256,11 @@ public partial class MainWindow : Window
     {
         if (border != null)
         {
-            border.SetResourceReference(Border.BackgroundProperty, isActive ? "MenuBadgeActiveBgBrush" : "KeycapBgBrush");
-            border.SetResourceReference(Border.BorderBrushProperty, isActive ? "MenuBadgeActiveBgBrush" : "KeycapBorderBrush");
+            border.SetResourceReference(Border.BackgroundProperty, isActive ? "AccentBrush" : "ButtonBrush");
         }
         if (text != null)
         {
-            text.SetResourceReference(TextBlock.ForegroundProperty, isActive ? "MenuBadgeActiveTextBrush" : "TextGrayBrush");
+            text.SetResourceReference(TextBlock.ForegroundProperty, isActive ? "OnAccentBrush" : "SoftTextBrush");
         }
     }
 
@@ -1508,37 +1489,10 @@ public partial class MainWindow : Window
         _audioController.ToggleMute();
     }
 
-    private static readonly SolidColorBrush BrushNoMicCapsuleBg = Freeze(new SolidColorBrush(System.Windows.Media.Color.FromArgb(20, 100, 116, 139)));
-    private static readonly SolidColorBrush BrushNoMicCapsuleBorderLight = Freeze(new SolidColorBrush(System.Windows.Media.Color.FromArgb(35, 100, 116, 139)));
-    private static readonly SolidColorBrush BrushNoMicCapsuleBorderDark = Freeze(new SolidColorBrush(System.Windows.Media.Color.FromArgb(30, 255, 255, 255)));
-
-    private static readonly System.Windows.Media.Color ColorMutedTextLight = System.Windows.Media.Color.FromRgb(220, 38, 38);
-    private static readonly System.Windows.Media.Color ColorMutedTextDark = System.Windows.Media.Color.FromRgb(248, 113, 113);
-    private static readonly System.Windows.Media.Color ColorMutedDotLight = System.Windows.Media.Color.FromRgb(220, 38, 38);
-    private static readonly System.Windows.Media.Color ColorMutedDotDark = System.Windows.Media.Color.FromRgb(239, 68, 68);
-    private static readonly SolidColorBrush BrushMutedTextLight = Freeze(new SolidColorBrush(ColorMutedTextLight));
-    private static readonly SolidColorBrush BrushMutedTextDark = Freeze(new SolidColorBrush(ColorMutedTextDark));
-    private static readonly SolidColorBrush BrushMutedDotLight = Freeze(new SolidColorBrush(ColorMutedDotLight));
-    private static readonly SolidColorBrush BrushMutedDotDark = Freeze(new SolidColorBrush(ColorMutedDotDark));
-    private static readonly SolidColorBrush BrushMutedCapsuleBgLight = Freeze(new SolidColorBrush(System.Windows.Media.Color.FromArgb(20, 220, 38, 38)));
-    private static readonly SolidColorBrush BrushMutedCapsuleBgDark = Freeze(new SolidColorBrush(System.Windows.Media.Color.FromArgb(24, 239, 68, 68)));
-    private static readonly SolidColorBrush BrushMutedCapsuleBorderLight = Freeze(new SolidColorBrush(System.Windows.Media.Color.FromArgb(50, 220, 38, 38)));
-    private static readonly SolidColorBrush BrushMutedCapsuleBorderDark = Freeze(new SolidColorBrush(System.Windows.Media.Color.FromArgb(45, 239, 68, 68)));
-
-    private static readonly System.Windows.Media.Color ColorActiveLight = System.Windows.Media.Color.FromRgb(71, 85, 105);
-    private static readonly System.Windows.Media.Color ColorActiveDark = System.Windows.Media.Color.FromRgb(244, 244, 245);
-    private static readonly SolidColorBrush BrushActiveLight = Freeze(new SolidColorBrush(ColorActiveLight));
-    private static readonly SolidColorBrush BrushActiveDark = Freeze(new SolidColorBrush(ColorActiveDark));
-    private static readonly SolidColorBrush BrushActiveCapsuleBgLight = Freeze(new SolidColorBrush(System.Windows.Media.Color.FromArgb(24, 71, 85, 105)));
-    private static readonly SolidColorBrush BrushActiveCapsuleBgDark = Freeze(new SolidColorBrush(System.Windows.Media.Color.FromArgb(28, 255, 255, 255)));
-    private static readonly SolidColorBrush BrushActiveCapsuleBorderLight = Freeze(new SolidColorBrush(System.Windows.Media.Color.FromArgb(42, 71, 85, 105)));
-    private static readonly SolidColorBrush BrushActiveCapsuleBorderDark = Freeze(new SolidColorBrush(System.Windows.Media.Color.FromArgb(40, 255, 255, 255)));
-
     private void UpdateMuteStateUI(bool isMuted)
     {
         bool hasDevice = !string.IsNullOrEmpty(_audioController.CurrentDeviceId);
         btnStateToggle.IsEnabled = hasDevice;
-        bool isLight = SettingsManager.Load().LightMode;
 
         if (!hasDevice)
         {
@@ -1546,15 +1500,7 @@ public partial class MainWindow : Window
             btnStateToggle.Tag = "Unavailable";
             System.Windows.Automation.AutomationProperties.SetName(btnStateToggle, "No microphone");
             tbStatusText.Text = "NO MICROPHONE";
-            tbStatusText.SetResourceReference(TextBlock.ForegroundProperty, "TextDimBrush");
-            if (dotStatus != null) dotStatus.Fill = (System.Windows.Media.Brush)FindResource("TextDimBrush");
-            if (dotGlowHalo != null) dotGlowHalo.Opacity = 0.0;
-            if (borderStatusCapsule != null)
-            {
-                borderStatusCapsule.Background = BrushNoMicCapsuleBg;
-                borderStatusCapsule.BorderThickness = new Thickness(1);
-                borderStatusCapsule.BorderBrush = isLight ? BrushNoMicCapsuleBorderLight : BrushNoMicCapsuleBorderDark;
-            }
+            StyleStatus(background: "ButtonBrush", dot: "SoftTextBrush", text: "SoftTextBrush");
             ShowWarningMessage("No active audio capture devices found.", "");
             ShowWarningSurfaceAnimated();
             return;
@@ -1567,45 +1513,20 @@ public partial class MainWindow : Window
         System.Windows.Automation.AutomationProperties.SetName(btnStateToggle, isMuted ? "Microphone is muted. Unmute" : "Microphone is live. Mute");
         tbStatusText.Text = isMuted ? "MICROPHONE MUTED" : "MICROPHONE LIVE";
 
-        if (isMuted)
-        {
-            var mutedDotBrush = isLight ? BrushMutedDotLight : BrushMutedDotDark;
-            tbStatusText.Foreground = isLight ? BrushMutedTextLight : BrushMutedTextDark;
-            if (dotStatus != null) dotStatus.Fill = mutedDotBrush;
-            if (dotGlowHalo != null)
-            {
-                dotGlowHalo.Fill = mutedDotBrush;
-                dotGlowHalo.Opacity = isLight ? 0.30 : 0.50;
-            }
-            if (borderStatusCapsule != null)
-            {
-                borderStatusCapsule.Background = isLight ? BrushMutedCapsuleBgLight : BrushMutedCapsuleBgDark;
-                borderStatusCapsule.BorderThickness = new Thickness(1);
-                borderStatusCapsule.BorderBrush = isLight ? BrushMutedCapsuleBorderLight : BrushMutedCapsuleBorderDark;
-            }
-        }
-        else
-        {
-            var activeBrush = isLight ? BrushActiveLight : BrushActiveDark;
-            tbStatusText.Foreground = activeBrush;
-            if (dotStatus != null) dotStatus.Fill = activeBrush;
-            if (dotGlowHalo != null)
-            {
-                dotGlowHalo.Fill = activeBrush;
-                dotGlowHalo.Opacity = isLight ? 0.22 : 0.55;
-            }
-            if (borderStatusCapsule != null)
-            {
-                borderStatusCapsule.Background = isLight ? BrushActiveCapsuleBgLight : BrushActiveCapsuleBgDark;
-                borderStatusCapsule.BorderThickness = new Thickness(1);
-                borderStatusCapsule.BorderBrush = isLight ? BrushActiveCapsuleBorderLight : BrushActiveCapsuleBorderDark;
-            }
-        }
+        if (isMuted) StyleStatus(background: "RedSoftBrush", dot: "RedBrush", text: "RedTextBrush");
+        else StyleStatus(background: "ButtonBrush", dot: "TextBrush", text: "TextBrush");
 
         if (stateFlipped && IsLoaded && IsVisible)
         {
             UiMotion.To(borderStatusCapsule, UIElement.OpacityProperty, 1.0, UiMotion.Normal, from: 0.7);
         }
+    }
+
+    private void StyleStatus(string background, string dot, string text)
+    {
+        borderStatusCapsule?.SetResourceReference(Border.BackgroundProperty, background);
+        dotStatus?.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, dot);
+        tbStatusText.SetResourceReference(TextBlock.ForegroundProperty, text);
     }
 
     private void AudioController_MuteStateChanged(object? sender, MuteStateChangedEventArgs e)
@@ -1652,9 +1573,9 @@ public partial class MainWindow : Window
         {
             if (_isDisposed) return;
             _statusDebouncer.Cancel();
-            if (pathWarningIcon != null) pathWarningIcon.Data = IconWarning;
+            if (pathWarningIcon != null) pathWarningIcon.Kind = IconKind.Warning;
             tbWarningMessage.Inlines.Clear();
-            System.Windows.Media.Brush foreground = (System.Windows.Media.Brush)FindResource("WarningTextBrush");
+            System.Windows.Media.Brush foreground = (System.Windows.Media.Brush)FindResource("TextBrush");
             tbWarningMessage.Inlines.Add(new Run(message)
             {
                 Foreground = foreground
@@ -1862,14 +1783,8 @@ public partial class MainWindow : Window
         {
             btnSettingsToggle.Tag = isOpen ? "Open" : null;
         }
-        AnimateSettingsGear(isHovered: btnSettingsToggle?.IsMouseOver == true, isOpen: isOpen, isStateToggle: true);
+        UiMotion.To(settingsGearRot, RotateTransform.AngleProperty, isOpen ? 180.0 : 0.0, UiMotion.Slow, animate: IsLoaded && IsVisible);
         UiMotion.To(settingsChevronRot, RotateTransform.AngleProperty, isOpen ? 180.0 : 0.0, UiMotion.Normal, animate: IsLoaded && IsVisible);
-    }
-
-    private void AnimateSettingsGear(bool isHovered, bool isOpen, bool isStateToggle = false)
-    {
-        double angle = (isOpen ? 180.0 : 0.0) + (isHovered ? 45.0 : 0.0);
-        UiMotion.To(settingsGearRot, RotateTransform.AngleProperty, angle, isStateToggle ? UiMotion.Slow : UiMotion.Normal, animate: IsLoaded && IsVisible);
     }
 
     public void BtnHotkeyMode_Click(object sender, RoutedEventArgs e)
@@ -2571,7 +2486,7 @@ public partial class MainWindow : Window
         }
     }
 
-    public void PlayOpenFromTrayAnimation(System.Drawing.Point? trayPixelPoint = null)
+    public void PlayOpenFromTrayAnimation()
     {
         if (_isOpeningFromTray) return;
         _isOpeningFromTray = true;
@@ -2637,11 +2552,7 @@ public partial class MainWindow : Window
     {
         StopRecordingHotkeyBorderPulse();
         if (borderHotkey == null) return;
-        System.Windows.Media.Color accent = TryFindResource("AccentColor") is System.Windows.Media.Color themeAccent
-            ? themeAccent
-            : (SettingsManager.Load().LightMode
-                ? System.Windows.Media.Color.FromRgb(71, 85, 105)
-                : System.Windows.Media.Color.FromRgb(255, 255, 255));
+        System.Windows.Media.Color accent = Theme.Of(SettingsManager.Load().LightMode).Accent;
         SolidColorBrush pulseBrush = new SolidColorBrush(accent);
         _recordingPulseBrush = pulseBrush;
         borderHotkey.BorderBrush = pulseBrush;
@@ -2671,7 +2582,7 @@ public partial class MainWindow : Window
         btnRecordHotkey.Content = "Record";
         if (borderHotkey != null)
         {
-            borderHotkey.SetResourceReference(Border.BorderBrushProperty, "KeycapBorderBrush");
+            borderHotkey.BorderBrush = System.Windows.Media.Brushes.Transparent;
         }
         PreviewKeyDown -= MainWindow_PreviewKeyDown;
         AppSettings appSettings = SettingsManager.Load();
@@ -2752,7 +2663,7 @@ public partial class MainWindow : Window
         if (tbHotkey != null)
         {
             tbHotkey.Text = hotkeyText;
-            tbHotkey.SetResourceReference(TextBlock.ForegroundProperty, "KeycapTextBrush");
+            tbHotkey.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
         }
         if (tbHeroHotkey != null)
         {
@@ -2760,7 +2671,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private string FormatHotkeyText(Key key, ModifierKeys modifiers)
+    private static string FormatHotkeyText(Key key, ModifierKeys modifiers)
         => UiBehavior.FormatHotkeyText(key, modifiers);
 
     private void ShowWarningSurfaceAnimated()
@@ -2819,7 +2730,7 @@ public partial class MainWindow : Window
                              message.Contains("different key", StringComparison.OrdinalIgnoreCase) ||
                              message.Contains("error", StringComparison.OrdinalIgnoreCase) ||
                              message.Contains("failed", StringComparison.OrdinalIgnoreCase);
-            pathWarningIcon.Data = isWarning ? IconWarning : IconCheck;
+            pathWarningIcon.Kind = isWarning ? IconKind.Warning : IconKind.Check;
         }
         tbWarningMessage.Inlines.Clear();
         tbWarningMessage.Inlines.Add(new Run(message));
@@ -2892,7 +2803,7 @@ public partial class MainWindow : Window
         _isTemporaryStatusActive = false;
         if (pathWarningIcon != null)
         {
-            pathWarningIcon.Data = IconWarning;
+            pathWarningIcon.Kind = IconKind.Warning;
         }
         tbWarningMessage.Inlines.Clear();
         tbWarningMessage.Inlines.Add(new Run(labelText));
@@ -3019,235 +2930,6 @@ public partial class MainWindow : Window
         }
     }
 
-    private static Dictionary<string, object> GetOrBuildThemeResources(bool isLight)
-    {
-        ref Dictionary<string, object>? cache = ref isLight ? ref _cachedLightTheme : ref _cachedDarkTheme;
-        if (cache != null) return cache;
-
-        static SolidColorBrush Solid(byte r, byte g, byte b) => Freeze(new SolidColorBrush(System.Windows.Media.Color.FromRgb(r, g, b)));
-        static SolidColorBrush Alpha(byte a, byte r, byte g, byte b) => Freeze(new SolidColorBrush(System.Windows.Media.Color.FromArgb(a, r, g, b)));
-
-        System.Windows.Media.Color accentColor = isLight
-            ? System.Windows.Media.Color.FromRgb(71, 85, 105)
-            : System.Windows.Media.Color.FromRgb(255, 255, 255);
-        SolidColorBrush themeGlyphBrush = isLight ? Solid(55, 65, 81) : Solid(255, 255, 255);
-
-        var heroLensMuted = new RadialGradientBrush
-        {
-            Center = new Point(0.35, 0.25),
-            GradientOrigin = new Point(0.35, 0.25),
-            RadiusX = 0.65,
-            RadiusY = 0.65
-        };
-        heroLensMuted.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromRgb(248, 113, 113), 0.0));
-        heroLensMuted.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromRgb(239, 68, 68), 0.40));
-        heroLensMuted.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromRgb(220, 38, 38), 0.75));
-        heroLensMuted.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromRgb(185, 28, 28), 1.0));
-
-        var heroGlowMuted = new RadialGradientBrush
-        {
-            Center = new Point(0.5, 0.40),
-            GradientOrigin = new Point(0.5, 0.30),
-            RadiusX = 0.5,
-            RadiusY = 0.5
-        };
-        heroGlowMuted.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(64, 239, 68, 68), 0.0));
-        heroGlowMuted.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(21, 239, 68, 68), 0.5));
-        heroGlowMuted.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(0, 239, 68, 68), 1.0));
-
-        var dict = new Dictionary<string, object>(38)
-        {
-            ["AccentColor"] = accentColor,
-            ["AccentBrush"] = Freeze(new SolidColorBrush(accentColor)),
-            ["AccentHoverBrush"] = isLight ? Alpha(18, 71, 85, 105) : Alpha(34, 255, 255, 255),
-            ["TitleTextBrush"] = themeGlyphBrush,
-            ["TextWhiteBrush"] = themeGlyphBrush,
-            ["SquircleIconBrush"] = themeGlyphBrush,
-            ["KeycapTextBrush"] = themeGlyphBrush,
-            ["StatusCapsuleTextBrush"] = themeGlyphBrush,
-            ["StatusDotBrush"] = themeGlyphBrush,
-            ["WarningTextBrush"] = themeGlyphBrush,
-            ["HeroLensMutedBrush"] = Freeze(heroLensMuted),
-            ["HeroGlowMutedBrush"] = Freeze(heroGlowMuted),
-        };
-
-        if (isLight)
-        {
-            dict["WindowBgBrush"] = Freeze(new LinearGradientBrush(
-                System.Windows.Media.Color.FromArgb(174, 248, 249, 250),
-                System.Windows.Media.Color.FromArgb(174, 233, 236, 239),
-                new Point(0.0, 0.0), new Point(1.0, 1.0)));
-            dict["CaptionButtonHoverBrush"] = Alpha(18, 0, 0, 0);
-            dict["CaptionButtonPressedBrush"] = Alpha(35, 0, 0, 0);
-            dict["CardBgBrush"] = Alpha(180, 255, 255, 255);
-            dict["InputBgBrush"] = Solid(244, 244, 245);
-            dict["TitleBarBgBrush"] = Alpha(0, 255, 255, 255);
-            dict["TextGrayBrush"] = Solid(107, 114, 128);
-            dict["TextDimBrush"] = Solid(156, 163, 175);
-            dict["BorderBrush"] = Alpha(28, 0, 0, 0);
-            dict["DividerBrush"] = Alpha(18, 0, 0, 0);
-
-            dict["ToggleOnBrush"] = Solid(71, 85, 105);
-            dict["ToggleOffBrush"] = Solid(207, 210, 216);
-            dict["ToggleKnobBrush"] = Solid(255, 255, 255);
-            dict["ToggleKnobActiveBrush"] = Solid(255, 255, 255);
-
-            dict["SliderTrackBrush"] = Solid(71, 85, 105);
-            dict["SliderTrackEmptyBrush"] = Solid(228, 228, 231);
-            dict["SliderTrackBorderBrush"] = Solid(212, 212, 216);
-            dict["SliderThumbBgBrush"] = Solid(255, 255, 255);
-            dict["SliderThumbBorderBrush"] = Solid(71, 85, 105);
-
-            dict["JewelRingBgBrush"] = Freeze(new LinearGradientBrush(
-                System.Windows.Media.Color.FromArgb(180, 255, 255, 255),
-                System.Windows.Media.Color.FromArgb(120, 244, 244, 245),
-                new Point(0.0, 0.0), new Point(1.0, 1.0)));
-            dict["JewelRingBorderBrush"] = Alpha(180, 255, 255, 255);
-
-            var heroLensLight = new RadialGradientBrush
-            {
-                Center = new Point(0.35, 0.25),
-                GradientOrigin = new Point(0.35, 0.25),
-                RadiusX = 0.65,
-                RadiusY = 0.65
-            };
-            heroLensLight.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromRgb(108, 122, 142), 0.0));
-            heroLensLight.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromRgb(85, 99, 120), 0.35));
-            heroLensLight.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromRgb(71, 85, 105), 0.70));
-            heroLensLight.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromRgb(55, 67, 83), 1.0));
-            dict["HeroLensActiveBrush"] = Freeze(heroLensLight);
-
-            var heroGlowLight = new RadialGradientBrush
-            {
-                Center = new Point(0.5, 0.40),
-                GradientOrigin = new Point(0.5, 0.30),
-                RadiusX = 0.5,
-                RadiusY = 0.5
-            };
-            heroGlowLight.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(35, 71, 85, 105), 0.0));
-            heroGlowLight.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(12, 71, 85, 105), 0.5));
-            heroGlowLight.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(0, 71, 85, 105), 1.0));
-            dict["HeroGlowActiveBrush"] = Freeze(heroGlowLight);
-            dict["HeroIconActiveBrush"] = Solid(255, 255, 255);
-
-            dict["SquircleBgBrush"] = Alpha(14, 0, 0, 0);
-            dict["SquircleBorderBrush"] = Alpha(24, 0, 0, 0);
-
-            dict["KeycapBgBrush"] = Solid(244, 244, 245);
-            dict["KeycapBorderBrush"] = Solid(228, 228, 231);
-
-            dict["StatusCapsuleBgBrush"] = Alpha(24, 71, 85, 105);
-            dict["StatusCapsuleBorderBrush"] = Alpha(42, 71, 85, 105);
-
-            dict["WarningBgBrush"] = Alpha(12, 0, 0, 0);
-            dict["WarningBorderBrush"] = Alpha(22, 0, 0, 0);
-
-            dict["ScrollBarThumbBrush"] = Alpha(40, 0, 0, 0);
-            dict["ScrollBarThumbHoverBrush"] = Alpha(70, 0, 0, 0);
-
-            dict["MenuBadgeActiveBgBrush"] = Solid(71, 85, 105);
-            dict["MenuBadgeActiveTextBrush"] = Solid(255, 255, 255);
-
-            dict["ModalScrimBrush"] = Alpha(120, 15, 23, 42);
-            dict["ModalCardBgBrush"] = Solid(255, 255, 255);
-            dict["ModalTopHighlightBrush"] = Alpha(204, 255, 255, 255);
-            dict["DangerBtnBgBrush"] = Alpha(24, 220, 38, 38);
-            dict["DangerBtnHoverBgBrush"] = Alpha(42, 220, 38, 38);
-            dict["DangerBtnPressedBgBrush"] = Alpha(60, 220, 38, 38);
-            dict["DangerBtnBorderBrush"] = Alpha(128, 220, 38, 38);
-            dict["DangerBtnTextBrush"] = Solid(220, 38, 38);
-        }
-        else
-        {
-            dict["WindowBgBrush"] = Freeze(new LinearGradientBrush(
-                System.Windows.Media.Color.FromArgb(242, 24, 24, 27),
-                System.Windows.Media.Color.FromArgb(242, 9, 9, 11),
-                new Point(0.0, 0.0), new Point(1.0, 1.0)));
-            dict["CaptionButtonHoverBrush"] = Alpha(24, 255, 255, 255);
-            dict["CaptionButtonPressedBrush"] = Alpha(48, 255, 255, 255);
-            dict["CardBgBrush"] = Alpha(20, 255, 255, 255);
-            dict["InputBgBrush"] = Solid(24, 24, 27);
-            dict["TitleBarBgBrush"] = Alpha(0, 0, 0, 0);
-            dict["TextGrayBrush"] = Solid(193, 193, 204);
-            dict["TextDimBrush"] = Solid(136, 136, 146);
-            dict["BorderBrush"] = Alpha(32, 255, 255, 255);
-            dict["DividerBrush"] = Alpha(20, 255, 255, 255);
-
-            dict["ToggleOnBrush"] = Solid(244, 244, 245);
-            dict["ToggleOffBrush"] = Solid(69, 69, 77);
-            dict["ToggleKnobBrush"] = Solid(228, 228, 231);
-            dict["ToggleKnobActiveBrush"] = Solid(24, 24, 27);
-
-            dict["SliderTrackBrush"] = Solid(184, 192, 204);
-            dict["SliderTrackEmptyBrush"] = Solid(39, 39, 42);
-            dict["SliderTrackBorderBrush"] = Solid(63, 63, 70);
-            dict["SliderThumbBgBrush"] = Solid(255, 255, 255);
-            dict["SliderThumbBorderBrush"] = Solid(24, 24, 27);
-
-            dict["JewelRingBgBrush"] = Freeze(new LinearGradientBrush(
-                System.Windows.Media.Color.FromArgb(34, 255, 255, 255),
-                System.Windows.Media.Color.FromArgb(5, 255, 255, 255),
-                new Point(0.0, 0.0), new Point(1.0, 1.0)));
-            dict["JewelRingBorderBrush"] = Alpha(60, 255, 255, 255);
-
-            var heroLensDark = new RadialGradientBrush
-            {
-                Center = new Point(0.35, 0.25),
-                GradientOrigin = new Point(0.35, 0.25),
-                RadiusX = 0.65,
-                RadiusY = 0.65
-            };
-            heroLensDark.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromRgb(255, 255, 255), 0.0));
-            heroLensDark.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromRgb(228, 228, 231), 0.45));
-            heroLensDark.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromRgb(212, 212, 216), 0.85));
-            heroLensDark.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromRgb(193, 193, 204), 1.0));
-            dict["HeroLensActiveBrush"] = Freeze(heroLensDark);
-
-            var heroGlowDark = new RadialGradientBrush
-            {
-                Center = new Point(0.5, 0.40),
-                GradientOrigin = new Point(0.5, 0.30),
-                RadiusX = 0.5,
-                RadiusY = 0.5
-            };
-            heroGlowDark.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(65, 255, 255, 255), 0.0));
-            heroGlowDark.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(20, 255, 255, 255), 0.5));
-            heroGlowDark.GradientStops.Add(new GradientStop(System.Windows.Media.Color.FromArgb(0, 255, 255, 255), 1.0));
-            dict["HeroGlowActiveBrush"] = Freeze(heroGlowDark);
-            dict["HeroIconActiveBrush"] = Solid(24, 24, 27);
-
-            dict["SquircleBgBrush"] = Alpha(20, 255, 255, 255);
-            dict["SquircleBorderBrush"] = Alpha(32, 255, 255, 255);
-
-            dict["KeycapBgBrush"] = Solid(39, 39, 42);
-            dict["KeycapBorderBrush"] = Solid(63, 63, 70);
-
-            dict["StatusCapsuleBgBrush"] = Alpha(28, 255, 255, 255);
-            dict["StatusCapsuleBorderBrush"] = Alpha(40, 255, 255, 255);
-
-            dict["WarningBgBrush"] = Alpha(20, 255, 255, 255);
-            dict["WarningBorderBrush"] = Alpha(32, 255, 255, 255);
-
-            dict["ScrollBarThumbBrush"] = Alpha(36, 255, 255, 255);
-            dict["ScrollBarThumbHoverBrush"] = Alpha(65, 255, 255, 255);
-
-            dict["MenuBadgeActiveBgBrush"] = Solid(228, 228, 231);
-            dict["MenuBadgeActiveTextBrush"] = Solid(24, 24, 27);
-
-            dict["ModalScrimBrush"] = Alpha(184, 6, 6, 9);
-            dict["ModalCardBgBrush"] = Solid(28, 28, 32);
-            dict["ModalTopHighlightBrush"] = Alpha(38, 255, 255, 255);
-            dict["DangerBtnBgBrush"] = Alpha(34, 239, 68, 68);
-            dict["DangerBtnHoverBgBrush"] = Alpha(56, 239, 68, 68);
-            dict["DangerBtnPressedBgBrush"] = Alpha(76, 239, 68, 68);
-            dict["DangerBtnBorderBrush"] = Alpha(120, 248, 113, 113);
-            dict["DangerBtnTextBrush"] = Solid(248, 113, 113);
-        }
-
-        cache = dict;
-        return dict;
-    }
-
     internal void SetLightMode(bool isLight)
     {
         if (popupAppMenu != null && popupAppMenu.IsOpen)
@@ -3255,64 +2937,14 @@ public partial class MainWindow : Window
             popupAppMenu.IsOpen = false;
         }
 
-        int transitionVersion = ++_themeTransitionVersion;
-        bool animateTransition = UiMotion.Enabled && IsLoaded && IsVisible && ActualWidth > 0 && rootBorder != null && themeTransitionOverlay != null;
-        if (animateTransition)
-        {
-            _settingsWindow?.CaptureThemeSnapshotIfVisible();
-            try
-            {
-                var dpi = VisualTreeHelper.GetDpi(this);
-                int pixelW = Math.Max(1, (int)Math.Ceiling(rootBorder!.ActualWidth * dpi.DpiScaleX));
-                int pixelH = Math.Max(1, (int)Math.Ceiling(rootBorder!.ActualHeight * dpi.DpiScaleY));
-                var rtb = new RenderTargetBitmap(pixelW, pixelH, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
-                rtb.Render(rootBorder);
-                rtb.Freeze();
+        bool crossfade = _themeCrossfade?.Begin() == true;
+        bool settingsToo = crossfade && _settingsWindow?.ThemeCrossfade?.Begin() == true;
 
-                var imgBrush = new ImageBrush(rtb);
-                imgBrush.Freeze();
-                UiMotion.Stop(themeTransitionOverlay, UIElement.OpacityProperty, 1.0);
-                themeTransitionOverlay!.Fill = imgBrush;
-                themeTransitionOverlay.Visibility = Visibility.Visible;
-            }
-            catch
-            {
-                // Edge cases / headless fallback
-            }
-        }
-
-        var theme = GetOrBuildThemeResources(isLight);
-        foreach (var kv in theme)
+        foreach ((string name, SolidColorBrush brush) in Theme.Of(isLight).Brushes)
         {
-            Resources[kv.Key] = kv.Value;
+            Resources[name] = brush;
         }
-
-        var themeGlyphBrush = (System.Windows.Media.Brush)theme["TitleTextBrush"];
-        if (pathTitleTheme != null)
-        {
-            pathTitleTheme.Fill = themeGlyphBrush;
-            pathTitleTheme.Data = isLight ? MoonIconGeometry : SunIconGeometry;
-        }
-        if (titleBarIcon != null)
-        {
-            titleBarIcon.Fill = themeGlyphBrush;
-        }
-        if (btnMin != null)
-        {
-            btnMin.Foreground = themeGlyphBrush;
-        }
-        if (btnCls != null)
-        {
-            btnCls.Foreground = themeGlyphBrush;
-        }
-        if (txtOsdDuration != null)
-        {
-            txtOsdDuration.CaretBrush = themeGlyphBrush;
-        }
-        if (txtSoundVolume != null)
-        {
-            txtSoundVolume.CaretBrush = themeGlyphBrush;
-        }
+        if (pathTitleTheme != null) pathTitleTheme.Kind = isLight ? IconKind.Moon : IconKind.Sun;
 
         if (popupAppMenu != null)
         {
@@ -3331,34 +2963,23 @@ public partial class MainWindow : Window
         }
         OsdWindow.UpdateVisibleTheme(isLight);
 
-        if (animateTransition && themeTransitionOverlay != null)
+        if (crossfade)
         {
-            // Flush layout and resource changes synchronously under the opaque snapshot overlay
-            // so both MainWindow and SettingsWindow settle their new theme before crossfade clocks start.
+            // Let both windows settle in their new colors underneath the pictures before anything moves.
             UpdateLayout();
-            _settingsWindow?.PrepareThemeCrossfadeIfVisible();
-
+            if (settingsToo) _settingsWindow!.UpdateLayout();
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
             {
-                if (_isDisposed || transitionVersion != _themeTransitionVersion) return;
-                _settingsWindow?.PlayThemeCrossfadeIfVisible();
+                if (_isDisposed) return;
+                _settingsWindow?.ThemeCrossfade?.Fade();
+                _themeCrossfade!.Fade();
                 UiMotion.To(themeIconRot, RotateTransform.AngleProperty, 0.0, UiMotion.Slow, from: -90.0);
-                UiMotion.To(themeTransitionOverlay, UIElement.OpacityProperty, 0.0, UiMotion.Slow, from: 1.0, finished: ClearThemeOverlay);
             }));
         }
         else
         {
             UiMotion.Stop(themeIconRot, RotateTransform.AngleProperty, 0.0);
         }
-    }
-
-    private void ClearThemeOverlay()
-    {
-        _themeTransitionVersion++;
-        if (themeTransitionOverlay == null) return;
-        UiMotion.Stop(themeTransitionOverlay, UIElement.OpacityProperty, 0.0);
-        themeTransitionOverlay.Visibility = Visibility.Collapsed;
-        themeTransitionOverlay.Fill = null;
     }
 
     private void CbEnableOsd_Checked(object sender, RoutedEventArgs e)
@@ -3812,7 +3433,7 @@ public partial class MainWindow : Window
         CloseAppMenuAnimated(immediate: true);
         CloseSettingsWindow(immediate: true);
         CloseConfirmationModal(immediate: true);
-        ClearThemeOverlay();
+        _themeCrossfade?.Clear();
         _fade?.Reset();
         base.OnClosing(e);
     }
@@ -3826,7 +3447,7 @@ public partial class MainWindow : Window
             PreviewKeyDown -= MainWindow_PreviewKeyDown;
         }
         StopRepeatingAnimations();
-        ClearThemeOverlay();
+        _themeCrossfade?.Clear();
         CloseAppMenuAnimated(immediate: true);
         CloseConfirmationModal(immediate: true);
         if (_settingsWindow != null)

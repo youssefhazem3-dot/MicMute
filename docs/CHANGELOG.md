@@ -2,6 +2,32 @@
 
 Every change increments the app version by `+0.0.1` (`AssemblyVersion` & `AssemblyFileVersion` in `src/MicMute/AssemblyInfo.cs`).
 
+## v1.0.16 — 2026-12-23
+- **One Look for Both Themes:**
+  - The light and dark theme fill the same roles with the same steps in brightness, in neutral greys. Red means muted or destructive and nothing else. All colors come from `Theme.cs`: 21 instead of 55 names, shared by the windows, the mute popup and the tray menu.
+  - Windows are solid. The light one let a third of the desktop shine through.
+  - Text is equally easy to read in both themes. The faintest light text had a contrast of 2.5 to 1, now everything has at least 4.5.
+- **Cleaner Shapes:** The mic button and the sliders are flat like the switches. Buttons are raised and fields are sunken, so it is clear what can be clicked. Only windows, cards and menus keep an outline.
+- **One Icon Set:** All icons are drawn with the same line on the same grid (`AppIcon`), with one microphone for the button, the popup, the tray and the app.
+  - The tray icon is a small copy of the mic button. It follows the color of the Windows taskbar instead of MicMute's own theme.
+  - The app icon is a dark tile with a red slash, in nine sizes from 16 to 256 pixels.
+- **Keys Are Never Held Back:**
+  - MicMute no longer uses a keyboard hook. With a hook, Windows keeps back every key, for every program, until MicMute has answered: 5 to 10 ms now and then while its windows were being drawn, and about 20 ms, at worst 300 ms, while a high-priority program used the whole processor. MicMute now receives a copy of the key (Raw Input) that nobody waits for.
+  - The shortcut has its own thread, so muting no longer waits for a window that is being drawn, or for settings that are being saved.
+  - A key that another program deliberately swallows no longer reaches MicMute either.
+- **Details:** Tooltips follow the theme, both sliders start at the same position, and the Settings icon lights up while Settings is open.
+- **Lighter:** Without gradients, glows and highlights, muting takes about 20% less CPU.
+- **Tests:** New tests check that both themes stay equally readable, that no window brings its own colors or icons, and that MicMute uses nothing that could hold back or change keyboard and mouse input.
+
+## v1.0.15 — 2026-12-23
+- **.NET 10:** Built with .NET 10, which gets security fixes until November 2028. The small package now needs the .NET 10 Desktop Runtime; the standalone one brings its own.
+- **Smoother Animations:**
+  - Animations follow the screen again instead of being capped at a fraction of its refresh rate. WPF paces capped animations with a coarse timer, so almost every one had late frames: 18% of frames came more than 20 ms after the last, now 0.5%.
+  - Changing the theme no longer makes the window jump for a moment. The picture of the old theme was squeezed inside the window's border; it now lies exactly over the original. Both windows share this code (`ThemeCrossfade`), which also takes about a third less CPU.
+- **Less Memory:** The standalone version waits in the tray with about 21 MB instead of 101 MB and starts faster. Its exe is no longer compressed, so it does not have to be unpacked into memory. The download stays about the same size, but the exe takes 156 MB on disk instead of 66 MB.
+- **Cleanup:** Removed the tray icon position lookup, whose result was never used, and the text patterns that edited the window files at every start.
+- **Releases:** Both published files are started once before a release goes out.
+
 ## v1.0.14 — 2026-12-22
 - **New Typeface:** Everything, including the mute popup, menus and the tray menu, uses [Figtree](https://fonts.google.com/specimen/Figtree) in three real weights. It is part of `MicMute.exe` (+172 KB), so nothing is installed or downloaded. Letters it lacks, such as Japanese or Cyrillic ones, come from Windows' own fonts.
 - **Smooth Text:**

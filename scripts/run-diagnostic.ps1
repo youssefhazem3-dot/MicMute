@@ -37,7 +37,7 @@ if (!$NoBuild) {
     }
 }
 
-$exePath = Join-Path $projectRoot "src/MicMute/bin/Debug/net8.0-windows/win-x64/MicMute.exe"
+$exePath = Join-Path $projectRoot "src/MicMute/bin/Debug/net10.0-windows/win-x64/MicMute.exe"
 if (!(Test-Path -LiteralPath $exePath)) {
     Write-Error "Could not locate binary at: $exePath"
     exit 1

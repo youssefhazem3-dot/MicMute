@@ -37,7 +37,7 @@ echo =======================================================
 echo.
 
 :: 3. Launch application with diagnostic flags and wait for exit
-start /wait "" "%ROOT_DIR%\src\MicMute\bin\Debug\net8.0-windows\win-x64\MicMute.exe" --diagnostic --show
+start /wait "" "%ROOT_DIR%\src\MicMute\bin\Debug\net10.0-windows\win-x64\MicMute.exe" --diagnostic --show
 
 echo.
 echo =======================================================

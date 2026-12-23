@@ -8,7 +8,6 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Markup;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 
 namespace MicMute;
@@ -52,16 +51,16 @@ public partial class OsdWindow : Window
     internal Grid pathMuted = null!;
     internal TextBlock tbStatus = null!;
     internal DropShadowEffect? osdShadow;
-    internal System.Windows.Shapes.Path activeGlyph = null!;
-    internal System.Windows.Shapes.Path mutedGlyph = null!;
+    internal AppIcon activeGlyph = null!;
+    internal AppIcon mutedGlyph = null!;
     internal System.Windows.Shapes.Line muteSlash = null!;
     internal System.Windows.Shapes.Line? muteSlashBg;
     // Own, changeable brushes, so the colors can fade when the state changes on screen.
     private readonly SolidColorBrush _textBrush = new(Colors.White);
     private readonly SolidColorBrush _borderBrush = new(Colors.White);
-    private readonly SolidColorBrush _backgroundBrush = new(BrushDarkActiveBackground.Color);
+    private readonly SolidColorBrush _backgroundBrush = new(Theme.Dark.Card);
     private bool _contentLoaded;
-    private bool _lightMode;
+    private Theme _theme = Theme.Dark;
     private bool _isMuted;
     private HwndSource? _hwndSource;
 
@@ -107,6 +106,7 @@ public partial class OsdWindow : Window
     public OsdWindow()
     {
         InitializeComponent();
+        ApplyThemeCore(isLight: false, refreshState: false);
     }
 
     public void InitializeComponent()
@@ -114,64 +114,54 @@ public partial class OsdWindow : Window
         if (_contentLoaded) return;
         _contentLoaded = true;
 
-        Window? root = null;
-        using (Stream? stream = typeof(OsdWindow).Assembly.GetManifestResourceStream("MicMute.OsdWindow.xaml"))
+        using Stream stream = typeof(OsdWindow).Assembly.GetManifestResourceStream("MicMute.OsdWindow.xaml")
+            ?? throw new FileNotFoundException("Embedded OsdWindow.xaml was not found.");
+        Window root = (Window)XamlReader.Load(stream);
+
+        this.Resources = root.Resources;
+        this.Width = root.Width;
+        this.Height = root.Height;
+        this.WindowStyle = root.WindowStyle;
+        this.AllowsTransparency = root.AllowsTransparency;
+        this.Background = root.Background;
+        this.ResizeMode = root.ResizeMode;
+        this.ShowInTaskbar = root.ShowInTaskbar;
+        this.Topmost = root.Topmost;
+        this.ShowActivated = root.ShowActivated;
+        this.WindowStartupLocation = root.WindowStartupLocation;
+        this.SnapsToDevicePixels = root.SnapsToDevicePixels;
+        this.UseLayoutRounding = root.UseLayoutRounding;
+        this.FontWeight = root.FontWeight;
+        TextOptions.SetTextFormattingMode(this, TextOptions.GetTextFormattingMode(root));
+        TextOptions.SetTextRenderingMode(this, TextOptions.GetTextRenderingMode(root));
+        TextOptions.SetTextHintingMode(this, TextOptions.GetTextHintingMode(root));
+        RenderOptions.SetEdgeMode(this, RenderOptions.GetEdgeMode(root));
+
+        panelHost = (Grid)root.FindName("panelHost");
+        panelShadow = (Border)root.FindName("panelShadow");
+        borderPanel = (Border)root.FindName("borderPanel");
+        panelScaleTransform = root.FindName("panelScaleTransform") as ScaleTransform;
+        pathActive = (Grid)root.FindName("pathActive");
+        pathMuted = (Grid)root.FindName("pathMuted");
+        tbStatus = (TextBlock)root.FindName("tbStatus");
+        activeGlyph = (AppIcon)root.FindName("activeGlyph");
+        mutedGlyph = (AppIcon)root.FindName("mutedGlyph");
+        muteSlash = (System.Windows.Shapes.Line)root.FindName("muteSlash");
+        muteSlashBg = root.FindName("muteSlashBg") as System.Windows.Shapes.Line;
+        if (borderPanel != null)
         {
-            if (stream != null)
-            {
-                using (StreamReader sr = new StreamReader(stream))
-                {
-                    string xaml = sr.ReadToEnd();
-                    xaml = System.Text.RegularExpressions.Regex.Replace(xaml, @"\s+x:Class=""[^""]+""", "");
-                    root = (Window)XamlReader.Parse(xaml);
-
-                    this.Resources = root.Resources;
-                    this.Width = root.Width;
-                    this.Height = root.Height;
-                    this.WindowStyle = root.WindowStyle;
-                    this.AllowsTransparency = root.AllowsTransparency;
-                    this.Background = root.Background;
-                    this.ResizeMode = root.ResizeMode;
-                    this.ShowInTaskbar = root.ShowInTaskbar;
-                    this.Topmost = root.Topmost;
-                    this.ShowActivated = root.ShowActivated;
-                    this.WindowStartupLocation = root.WindowStartupLocation;
-                    this.SnapsToDevicePixels = root.SnapsToDevicePixels;
-                    this.UseLayoutRounding = root.UseLayoutRounding;
-                    this.FontWeight = root.FontWeight;
-                    TextOptions.SetTextFormattingMode(this, TextOptions.GetTextFormattingMode(root));
-                    TextOptions.SetTextRenderingMode(this, TextOptions.GetTextRenderingMode(root));
-                    TextOptions.SetTextHintingMode(this, TextOptions.GetTextHintingMode(root));
-                    RenderOptions.SetEdgeMode(this, RenderOptions.GetEdgeMode(root));
-
-                    panelHost = (Grid)root.FindName("panelHost");
-                    panelShadow = (Border)root.FindName("panelShadow");
-                    borderPanel = (Border)root.FindName("borderPanel");
-                    panelScaleTransform = root.FindName("panelScaleTransform") as ScaleTransform;
-                    pathActive = (Grid)root.FindName("pathActive");
-                    pathMuted = (Grid)root.FindName("pathMuted");
-                    tbStatus = (TextBlock)root.FindName("tbStatus");
-                    activeGlyph = (System.Windows.Shapes.Path)root.FindName("activeGlyph");
-                    mutedGlyph = (System.Windows.Shapes.Path)root.FindName("mutedGlyph");
-                    muteSlash = (System.Windows.Shapes.Line)root.FindName("muteSlash");
-                    muteSlashBg = root.FindName("muteSlashBg") as System.Windows.Shapes.Line;
-                    if (borderPanel != null)
-                    {
-                        osdShadow = panelShadow.Effect as DropShadowEffect;
-                        borderPanel.BorderBrush = _borderBrush;
-                        borderPanel.Background = _backgroundBrush;
-                        tbStatus.Foreground = _textBrush;
-                        UiMotion.EnableCache(panelHost, this);
-                    }
-
-                    var content = root.Content;
-                    root.Content = null;
-                    root.Resources = new ResourceDictionary();
-                    this.Content = content;
-                    try { root.Close(); } catch { }
-                }
-            }
+            osdShadow = panelShadow.Effect as DropShadowEffect;
+            borderPanel.BorderBrush = _borderBrush;
+            borderPanel.Background = _backgroundBrush;
+            tbStatus.Foreground = _textBrush;
+            UiMotion.EnableCache(panelHost, this);
         }
+
+        var content = root.Content;
+        root.Content = null;
+        root.Resources = new ResourceDictionary();
+        this.Content = content;
+        try { root.Close(); } catch { }
     }
 
     protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
@@ -434,34 +424,6 @@ public partial class OsdWindow : Window
     private const double EntranceScale = 0.90;
     private const double ExitScale = 0.95;
 
-    private static readonly Color ColorMutedText = Color.FromRgb(0xF8, 0x71, 0x71); // Clean standard coral red (#F87171)
-    private static readonly Color ColorMutedBorder = Color.FromRgb(0xF8, 0x71, 0x71);
-    private static readonly Color ColorMutedGlow = Color.FromRgb(0xEF, 0x44, 0x44);
-    private static readonly SolidColorBrush BrushMutedText = CreateFrozenBrush(ColorMutedText);
-    private static readonly SolidColorBrush BrushMutedBorder = CreateFrozenBrush(ColorMutedBorder);
-    private static readonly SolidColorBrush BrushDarkMutedBackground = CreateFrozenBrush(Color.FromArgb(0xEE, 0x16, 0x11, 0x12));
-
-    private static readonly SolidColorBrush BrushActiveText = CreateFrozenBrush(Colors.White);
-    private static readonly SolidColorBrush BrushActiveBorder = CreateFrozenBrush(Colors.White);
-    private static readonly SolidColorBrush BrushDarkActiveBackground = CreateFrozenBrush(Color.FromArgb(0xEE, 0x12, 0x14, 0x18));
-
-    private static readonly SolidColorBrush BrushLightActiveBackground = CreateFrozenBrush(Color.FromRgb(0xFF, 0xFF, 0xFF));
-    private static readonly SolidColorBrush BrushLightActiveBorder = CreateFrozenBrush(Color.FromRgb(0x12, 0x14, 0x18));
-    private static readonly SolidColorBrush BrushLightActiveText = CreateFrozenBrush(Color.FromRgb(0x12, 0x14, 0x18));
-
-    private static readonly SolidColorBrush BrushLightMutedBackground = CreateFrozenBrush(Color.FromRgb(0xFF, 0xFF, 0xFF));
-    private static readonly SolidColorBrush BrushLightMutedBorder = CreateFrozenBrush(Color.FromRgb(0xDC, 0x26, 0x26));
-    private static readonly SolidColorBrush BrushLightMutedText = CreateFrozenBrush(Color.FromRgb(0xDC, 0x26, 0x26));
-    private static readonly SolidColorBrush BrushDarkSlashMask = CreateFrozenBrush(Color.FromArgb(0x90, 0x00, 0x00, 0x00));
-    private static readonly SolidColorBrush BrushLightSlashMask = CreateFrozenBrush(Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF));
-
-    private static SolidColorBrush CreateFrozenBrush(Color color)
-    {
-        var brush = new SolidColorBrush(color);
-        brush.Freeze();
-        return brush;
-    }
-
     public static void UpdateVisibleTheme(bool isLight)
     {
         var dispatcher = System.Windows.Application.Current?.Dispatcher ?? _instance?.Dispatcher;
@@ -477,14 +439,12 @@ public partial class OsdWindow : Window
 
     private void ApplyThemeCore(bool isLight, bool refreshState)
     {
-        _lightMode = isLight;
-        activeGlyph.Fill = isLight ? BrushLightActiveText : BrushActiveText;
-        mutedGlyph.Fill = isLight ? BrushLightMutedText : BrushMutedText;
-        muteSlash.Stroke = isLight ? BrushLightMutedText : BrushMutedText;
-        if (muteSlashBg != null)
-        {
-            muteSlashBg.Stroke = isLight ? BrushLightSlashMask : BrushDarkSlashMask;
-        }
+        _theme = Theme.Of(isLight);
+        var red = _theme.Brushes["RedTextBrush"];
+        activeGlyph.Brush = _theme.Brushes["TextBrush"];
+        mutedGlyph.Brush = red;
+        muteSlash.Stroke = red;
+        if (muteSlashBg != null) muteSlashBg.Stroke = _theme.Brushes["CardBrush"]; // cuts a gap into the icon
         if (refreshState)
         {
             UpdateState(_isMuted);
@@ -526,14 +486,10 @@ public partial class OsdWindow : Window
     {
         _isMuted = isMuted;
         tbStatus.Text = isMuted ? "MUTED" : "ACTIVE";
-        Color text = (isMuted ? (_lightMode ? BrushLightMutedText : BrushMutedText) : (_lightMode ? BrushLightActiveText : BrushActiveText)).Color;
-        Color border = (isMuted ? (_lightMode ? BrushLightMutedBorder : BrushMutedBorder) : (_lightMode ? BrushLightActiveBorder : BrushActiveBorder)).Color;
-        Color background = (isMuted
-            ? (_lightMode ? BrushLightMutedBackground : BrushDarkMutedBackground)
-            : (_lightMode ? BrushLightActiveBackground : BrushDarkActiveBackground)).Color;
-        UiMotion.To(_textBrush, text, UiMotion.Normal, animate);
-        UiMotion.To(_borderBrush, border, UiMotion.Normal, animate);
-        UiMotion.To(_backgroundBrush, background, UiMotion.Normal, animate);
+        Color color = isMuted ? _theme.RedText : _theme.Text;
+        UiMotion.To(_textBrush, color, UiMotion.Normal, animate);
+        UiMotion.To(_borderBrush, color, UiMotion.Normal, animate);
+        UiMotion.To(_backgroundBrush, _theme.Card, UiMotion.Normal, animate);
         UiMotion.To(pathActive, UIElement.OpacityProperty, isMuted ? 0.0 : 1.0, UiMotion.Normal, animate);
         UiMotion.To(pathMuted, UIElement.OpacityProperty, isMuted ? 1.0 : 0.0, UiMotion.Normal, animate);
         Motion.DrawLine(muteSlash, isMuted ? 1.0 : 0.0, animate);
@@ -542,11 +498,9 @@ public partial class OsdWindow : Window
         {
             // Changed at once: the glow has to be blurred again for every color in between. Its disc is hidden
             // behind the panel and only takes its color so that no edge shines through.
-            panelShadow.Background = isMuted
-                ? (_lightMode ? BrushLightMutedBackground : BrushDarkMutedBackground)
-                : (_lightMode ? BrushLightActiveBackground : BrushDarkActiveBackground);
-            osdShadow.Color = isMuted ? (_lightMode ? BrushLightMutedBorder.Color : ColorMutedGlow) : Colors.Black;
-            osdShadow.Opacity = isMuted ? (_lightMode ? 0.40 : 0.65) : (_lightMode ? 0.25 : 0.45);
+            panelShadow.Background = _theme.Brushes["CardBrush"];
+            osdShadow.Color = isMuted ? _theme.Red : Colors.Black;
+            osdShadow.Opacity = isMuted ? 0.55 : 0.40;
         }
     }
 

@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
@@ -28,7 +28,10 @@
     <SelfContained Condition="'$(SelfContained)' == ''">false</SelfContained>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <IncludeNativeLibrariesForSelfExtract Condition="'$(SelfContained)' == 'true'">true</IncludeNativeLibrariesForSelfExtract>
-    <EnableCompressionInSingleFile Condition="'$(SelfContained)' == 'true'">true</EnableCompressionInSingleFile>
+    <!-- A compressed standalone exe is unpacked into memory at every start: 106 MB instead of 22. The zip is as small either way. -->
+    <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
+    <!-- No PublishReadyToRun: it saves about 30 ms at start, but publishing the small exe after the standalone one
+         in the same folder then reuses the wrong files, and the result crashes at start -->
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
     <DebugSymbols Condition="'$(Configuration)' == 'Release'">false</DebugSymbols>
   </PropertyGroup>

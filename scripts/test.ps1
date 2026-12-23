@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('all','audio','mutesafety','hotkey','settings','lifecycle','refresh','updater','motion','look','ui')][string]$Area = 'all',
+    [ValidateSet('all','audio','mutesafety','hotkey','settings','lifecycle','refresh','updater','motion','look','theme','icon','ui')][string]$Area = 'all',
     [string]$DotnetPath,
     [switch]$NoRestore
 )

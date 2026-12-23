@@ -8,8 +8,6 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Markup;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
-using System.Windows.Threading;
 
 namespace MicMute;
 
@@ -36,6 +34,7 @@ public partial class SettingsWindow : Window
     /// <summary>The content slides this far into place. It stays inside the 14px margin, so nothing is cut off.</summary>
     internal const double ContentOffset = 8.0;
     private WindowFade? _fade;
+    internal ThemeCrossfade? ThemeCrossfade { get; private set; }
 
     internal Grid? settingsScaleHost;
     internal ScaleTransform? settingsLayoutScaleTransform;
@@ -226,6 +225,7 @@ public partial class SettingsWindow : Window
         root.Resources = new ResourceDictionary();
         Content = content;
         if (settingsRootBorder != null) _fade = new WindowFade(this, settingsRootBorder, settingsScrollViewer);
+        if (settingsRootBorder != null && settingsThemeOverlay != null) ThemeCrossfade = new ThemeCrossfade(this, settingsRootBorder, settingsThemeOverlay);
         try { root.Close(); } catch { }
     }
 
@@ -248,8 +248,7 @@ public partial class SettingsWindow : Window
     {
         using Stream stream = typeof(SettingsWindow).Assembly.GetManifestResourceStream("MicMute.SettingsWindow.xaml")
             ?? throw new FileNotFoundException("Embedded SettingsWindow.xaml was not found.");
-        using StreamReader reader = new(stream);
-        Window root = (Window)XamlReader.Parse(System.Text.RegularExpressions.Regex.Replace(reader.ReadToEnd(), @"\s+x:Class=""[^""]+""", ""));
+        Window root = (Window)XamlReader.Load(stream);
         bool valid = root.FindName("cbEnableOsd") is System.Windows.Controls.CheckBox
             && root.FindName("sliderOsdDuration") is Slider
             && root.FindName("txtOsdDuration") is System.Windows.Controls.TextBox
@@ -287,55 +286,6 @@ public partial class SettingsWindow : Window
         {
             Resources = sharedResources;
         }
-    }
-
-    internal void CaptureThemeSnapshotIfVisible()
-    {
-        if (!IsLoaded || !IsVisible || ActualWidth <= 0 || settingsRootBorder == null || settingsThemeOverlay == null)
-        {
-            return;
-        }
-        try
-        {
-            DpiScale dpi = VisualTreeHelper.GetDpi(this);
-            int pixelW = Math.Max(1, (int)Math.Ceiling(settingsRootBorder.ActualWidth * dpi.DpiScaleX));
-            int pixelH = Math.Max(1, (int)Math.Ceiling(settingsRootBorder.ActualHeight * dpi.DpiScaleY));
-            var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(pixelW, pixelH, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
-            rtb.Render(settingsRootBorder);
-            rtb.Freeze();
-            var imgBrush = new ImageBrush(rtb);
-            imgBrush.Freeze();
-            UiMotion.Stop(settingsThemeOverlay, UIElement.OpacityProperty, 1.0);
-            settingsThemeOverlay.Fill = imgBrush;
-            settingsThemeOverlay.Visibility = Visibility.Visible;
-        }
-        catch { }
-    }
-
-    internal void PrepareThemeCrossfadeIfVisible()
-    {
-        if (!IsLoaded || !IsVisible || settingsThemeOverlay == null || settingsThemeOverlay.Visibility != Visibility.Visible)
-        {
-            return;
-        }
-        UpdateLayout();
-    }
-
-    internal void PlayThemeCrossfadeIfVisible()
-    {
-        if (!IsLoaded || !IsVisible || settingsThemeOverlay == null || settingsThemeOverlay.Visibility != Visibility.Visible)
-        {
-            return;
-        }
-        UiMotion.To(settingsThemeOverlay, UIElement.OpacityProperty, 0.0, UiMotion.Slow, from: 1.0, finished: ClearThemeOverlay);
-    }
-
-    private void ClearThemeOverlay()
-    {
-        if (settingsThemeOverlay == null) return;
-        UiMotion.Stop(settingsThemeOverlay, UIElement.OpacityProperty, 0.0);
-        settingsThemeOverlay.Visibility = Visibility.Collapsed;
-        settingsThemeOverlay.Fill = null;
     }
 
     internal void UpdateOsdPositionPill(int index, bool animate)
@@ -474,7 +424,7 @@ public partial class SettingsWindow : Window
 
     private void FinishHiding()
     {
-        ClearThemeOverlay();
+        ThemeCrossfade?.Clear();
         Hide();
         _fade?.Reset();
     }
@@ -484,7 +434,7 @@ public partial class SettingsWindow : Window
         _allowForceClose = true;
         IsSettingsOpen = false;
         CloseConfirmationModal(immediate: true);
-        ClearThemeOverlay();
+        ThemeCrossfade?.Clear();
         _fade?.Reset();
         OpenStateChanged = null;
         try { Close(); } catch { }
@@ -605,7 +555,7 @@ public partial class SettingsWindow : Window
     {
         IsSettingsOpen = false;
         CloseConfirmationModal(immediate: true);
-        ClearThemeOverlay();
+        ThemeCrossfade?.Clear();
         _fade?.Reset();
         OpenStateChanged = null;
         try { Owner = null; } catch { }

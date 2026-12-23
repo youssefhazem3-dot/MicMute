@@ -1,7 +1,11 @@
 using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
 using System.Threading;
-using System.Threading.Tasks;
 using System.Windows.Input;
 using System.Windows.Interop;
 
@@ -13,27 +17,88 @@ static class HotkeyCases
 
     public static void Run(Action<string, Action> test)
     {
+        test("input: MicMute has no way to hold back, change or create key presses", CannotInterfere);
+        test("input: a real key press reaches the shortcut while the windows are busy", WorksWhileWindowsAreBusy);
+        test("input: a real key still reaches the program in front", KeyReachesOtherPrograms);
+        test("input: nothing runs while the shortcut is idle", SleepsWhileIdle);
+        test("input: without keyboard events the shortcut is still noticed, as mouse buttons are", WorksWithoutEvents);
         test("hotkeys: configured shortcuts remain available to other Windows clients", SharesShortcutWithoutReservingIt);
-        test("hotkeys: hold release signals once after activation", () =>
+        test("hotkeys: one press and one release, however long the key is held", () =>
         {
-            var state = Bound(ModifierKeys.Control);
-            // Mismatching press must not arm release
-            Check.True(!state.Observe(HotkeySource.Hook, V, true, ModifierKeys.None, 10), "mismatching press rejected");
-            state.Observe(HotkeySource.Hook, V, false, ModifierKeys.None, 20);
-            Check.True(!state.ConsumeRelease(), "unactivated hold release must not fire");
-
-            // Valid native press/release arms and consumes release once
-            Check.True(state.Observe(HotkeySource.Hook, V, true, ModifierKeys.Control, 30), "valid press");
-            Check.True(!state.ConsumeRelease(), "still held");
-            state.Observe(HotkeySource.Hook, V, false, ModifierKeys.Control, 40);
-            Check.True(state.ConsumeRelease(), "release must fire once");
-            Check.True(!state.ConsumeRelease(), "release must consume once");
-
-            // Poll press/release arms and consumes release once
-            state.Poll(V, false, ModifierKeys.Control, 45);
-            Check.True(state.Poll(V, true, ModifierKeys.Control, 50), "poll press");
-            state.Poll(V, false, ModifierKeys.Control, 60);
-            Check.True(state.ConsumeRelease(), "poll release must fire once");
+            var state = Bound();
+            Check.Equal(HotkeyChange.Pressed, state.Report(V, true, ModifierKeys.None, 10));
+            for (uint time = 20; time < 5000; time += 33)
+            {
+                Check.Equal(HotkeyChange.None, state.Report(V, true, ModifierKeys.None, time), "a repeat is not a press");
+                Check.Equal(HotkeyChange.None, state.Verify(true, time + 16));
+            }
+            Check.Equal(HotkeyChange.Released, state.Report(V, false, ModifierKeys.None, 5010));
+            Check.Equal(HotkeyChange.None, state.Report(V, false, ModifierKeys.None, 5020), "released once");
+            Check.True(!state.IsHeld);
+        });
+        test("hotkeys: rapid presses all count", () =>
+        {
+            var state = Bound();
+            for (uint time = 10; time < 110; time += 2)
+            {
+                Check.Equal(HotkeyChange.Pressed, state.Report(V, true, ModifierKeys.None, time));
+                Check.Equal(HotkeyChange.Released, state.Report(V, false, ModifierKeys.None, time + 1));
+            }
+        });
+        test("hotkeys: modifiers must match exactly", () =>
+        {
+            foreach (ModifierKeys required in Enum.GetValues<ModifierKeys>())
+                for (int actual = 0; actual < 16; actual++)
+                    Check.Equal(actual == (int)required ? HotkeyChange.Pressed : HotkeyChange.None, Bound(required).Report(V, true, (ModifierKeys)actual, 10));
+        });
+        test("hotkeys: releasing Ctrl during held Ctrl+V cannot activate V", () =>
+        {
+            var state = Bound();
+            Check.Equal(HotkeyChange.None, state.Report(V, true, ModifierKeys.Control, 10), "Ctrl+V is not V");
+            Check.Equal(HotkeyChange.None, state.Report(V, true, ModifierKeys.None, 40), "its repeat after letting go of Ctrl is not V either");
+            Check.Equal(HotkeyChange.None, state.Report(V, false, ModifierKeys.None, 50), "nothing was pressed, so nothing is released");
+            Check.Equal(HotkeyChange.Pressed, state.Report(V, true, ModifierKeys.None, 60), "the next plain V counts");
+        });
+        test("hotkeys: a lost release is noticed", () =>
+        {
+            var state = Bound();
+            state.Report(V, true, ModifierKeys.None, 100);
+            Check.Equal(HotkeyChange.None, state.Verify(true, 116));
+            Check.Equal(HotkeyChange.Released, state.Verify(false, 132), "Windows shows the key as up");
+            Check.Equal(HotkeyChange.Pressed, state.Report(V, true, ModifierKeys.None, 140), "the next press works at once");
+        });
+        test("low: a key Windows never shows as down is not released early", () =>
+        {
+            var state = Bound();
+            Check.Equal(HotkeyChange.Pressed, state.Report(V, true, ModifierKeys.None, 1000));
+            for (uint t = 1016; t < 2000; t += 16) Check.Equal(HotkeyChange.None, state.Verify(false, t)); // the longest repeat delay
+            for (uint t = 2000; t < 4000; t += 33)
+            {
+                Check.Equal(HotkeyChange.None, state.Report(V, true, ModifierKeys.None, t), "a repeat is not a press");
+                Check.Equal(HotkeyChange.None, state.Verify(false, t + 16));
+            }
+            Check.Equal(HotkeyChange.Released, state.Report(V, false, ModifierKeys.None, 4010), "the real release counts");
+            state.Report(V, true, ModifierKeys.None, 5000);
+            Check.Equal(HotkeyChange.Released, state.Verify(false, 6200), "but it cannot stay stuck forever");
+        });
+        test("hotkeys: changing the shortcut ends a hold and ignores keys that are already down", () =>
+        {
+            var state = Bound();
+            state.Report(V, true, ModifierKeys.None, 10);
+            Check.Equal(HotkeyChange.Released, state.Bind(0x57, ModifierKeys.None, isDown: true, 20), "push-to-talk must not stay open");
+            Check.Equal(HotkeyChange.None, state.Report(0x57, true, ModifierKeys.None, 30), "the key used while recording is still down");
+            Check.Equal(HotkeyChange.None, state.Report(0x57, false, ModifierKeys.None, 40));
+            Check.Equal(HotkeyChange.Pressed, state.Report(0x57, true, ModifierKeys.None, 50));
+            Check.Equal(HotkeyChange.None, state.Report(V, true, ModifierKeys.None, 60), "the old key does nothing");
+            Check.Equal(HotkeyChange.Released, state.Bind(0, ModifierKeys.None, false, 70));
+            Check.Equal(HotkeyChange.None, state.Report(0x57, true, ModifierKeys.None, 80), "no shortcut, no press");
+        });
+        test("hotkeys: the clock may wrap around while the key is held", () =>
+        {
+            var state = Bound();
+            state.Report(V, true, ModifierKeys.None, uint.MaxValue - 100);
+            Check.Equal(HotkeyChange.None, state.Verify(false, 500), "only 600 ms have passed");
+            Check.Equal(HotkeyChange.Released, state.Verify(false, 1100));
         });
         test("hotkeys: mouse button sentinels map to native virtual keys", () =>
         {
@@ -42,141 +107,16 @@ static class HotkeyCases
             Check.Equal(0x06, HotkeyManager.ToVirtualKey(HotkeyManager.MouseXButton2Key));
             Check.Equal(0x70, HotkeyManager.ToVirtualKey(Key.F1));
         });
-        test("hotkeys: one activation across hold, repeats and engines", () =>
-        {
-            var state = Bound();
-            Check.True(state.Observe(HotkeySource.Hook, V, true, ModifierKeys.None, 10), "first press");
-            for (uint time = 10; time < 1000; time += 10)
-            {
-                Check.True(!state.Observe(HotkeySource.RawInput, V, true, ModifierKeys.None, time), "raw repeat");
-                Check.True(!state.Observe(HotkeySource.Hook, V, true, ModifierKeys.None, time), "hook repeat");
-                Check.True(!state.Poll(V, true, ModifierKeys.None, time), "poll duplicate");
-            }
-        });
-        test("hotkeys: rapid physical presses are not debounced", () =>
-        {
-            var state = Bound();
-            for (uint time = 10; time < 110; time += 10)
-            {
-                Check.True(state.Observe(HotkeySource.Hook, V, true, ModifierKeys.None, time), "distinct down");
-                state.Observe(HotkeySource.Hook, V, false, ModifierKeys.None, time + 1);
-            }
-        });
-        test("hotkeys: concurrent engines activate once", () =>
-        {
-            var state = Bound();
-            int count = 0;
-            Parallel.For(0, 300, i =>
-            {
-                bool activated = i % 3 == 0
-                    ? state.Poll(V, true, ModifierKeys.None, 10)
-                    : state.Observe(i % 3 == 1 ? HotkeySource.Hook : HotkeySource.RawInput, V, true, ModifierKeys.None, 10);
-                if (activated) Interlocked.Increment(ref count);
-            });
-            Check.Equal(1, count);
-        });
-        test("hotkeys: exact modifier matching for every engine", () =>
-        {
-            foreach (ModifierKeys required in Enum.GetValues<ModifierKeys>())
-            {
-                for (int actual = 0; actual < 16; actual++)
-                {
-                    foreach (HotkeySource source in Enum.GetValues<HotkeySource>())
-                    {
-                        var state = Bound(required);
-                        Check.Equal(actual == (int)required, state.Observe(source, V, true, (ModifierKeys)actual, 10));
-                    }
-                    var polled = Bound(required);
-                    Check.Equal(actual == (int)required, polled.Poll(V, true, (ModifierKeys)actual, 10));
-                }
-            }
-        });
-        test("hotkeys: releasing Ctrl during held Ctrl+V cannot activate V", () =>
-        {
-            var state = Bound();
-            Check.True(!state.Observe(HotkeySource.Hook, V, true, ModifierKeys.Control, 10), "Ctrl+V rejected");
-            Check.True(!state.Observe(HotkeySource.RawInput, V, true, ModifierKeys.None, 11), "mismatch consumes hold");
-            Check.True(!state.Poll(V, true, ModifierKeys.None, 12), "modifier release is not a new V press");
-            state.Observe(HotkeySource.Hook, V, false, ModifierKeys.None, 20);
-            Check.True(state.Observe(HotkeySource.Hook, V, true, ModifierKeys.None, 30), "next plain V accepted");
-        });
-        test("hotkeys: stale engine edges cannot reopen or release a later hold", () =>
-        {
-            var state = Bound();
-            Check.True(state.Observe(HotkeySource.Hook, V, true, ModifierKeys.None, 10), "first down");
-            state.Observe(HotkeySource.Hook, V, false, ModifierKeys.None, 20);
-            Check.True(!state.Observe(HotkeySource.RawInput, V, true, ModifierKeys.None, 10), "delayed down after release");
-            Check.True(state.Observe(HotkeySource.Hook, V, true, ModifierKeys.None, 30), "next press");
-            state.Observe(HotkeySource.RawInput, V, false, ModifierKeys.None, 20);
-            Check.True(!state.Observe(HotkeySource.RawInput, V, true, ModifierKeys.None, 30), "old up cannot release current hold");
-        });
-        test("hotkeys: poll cannot see stale up before hook key state updates", () =>
-        {
-            var state = Bound();
-            state.Observe(HotkeySource.Hook, V, true, ModifierKeys.None, 10);
-            state.Poll(V, false, ModifierKeys.None, 11);
-            Check.True(!state.Observe(HotkeySource.RawInput, V, true, ModifierKeys.None, 10), "stale poll up cannot reopen hold");
-            Check.True(!state.Poll(V, true, ModifierKeys.None, 12), "first physical sample confirms hold");
-            state.Poll(V, false, ModifierKeys.None, 20);
-            Check.True(!state.Observe(HotkeySource.RawInput, V, true, ModifierKeys.None, 15), "delayed repeat before observed release");
-            Check.True(state.Poll(V, true, ModifierKeys.None, 30), "poll fallback next press");
-        });
-        test("hotkeys: unregister and rebind fence queued old input", () =>
-        {
-            var state = Bound();
-            state.Unregister();
-            Check.True(!state.Observe(HotkeySource.Hook, V, true, ModifierKeys.None, 10), "disabled hook");
-            Check.True(!state.Poll(V, true, ModifierKeys.None, 10), "disabled poll");
-            state.Register(V, ModifierKeys.Control, false, 50);
-            Check.True(!state.Observe(HotkeySource.RawInput, V, true, ModifierKeys.Control, 40), "old queued event");
-            Check.True(state.Observe(HotkeySource.Hook, V, true, ModifierKeys.Control, 60), "new binding");
-            state.Register(0x57, ModifierKeys.None, true, 70);
-            Check.True(!state.Poll(0x57, true, ModifierKeys.None, 80), "recording key remains held");
-            state.Poll(0x57, false, ModifierKeys.None, 90);
-            Check.True(state.Poll(0x57, true, ModifierKeys.None, 100), "new key after release");
-            Check.True(!state.Poll(V, true, ModifierKeys.Control, 110), "old binding disabled");
-        });
-        test("hotkeys: poll cannot reopen after native up before async state updates", () =>
-        {
-            var state = Bound();
-            state.Observe(HotkeySource.Hook, V, true, ModifierKeys.None, 10);
-            state.Poll(V, true, ModifierKeys.None, 11);
-            state.Observe(HotkeySource.Hook, V, false, ModifierKeys.None, 20);
-            Check.True(!state.Poll(V, true, ModifierKeys.None, 21), "stale physical down after native up");
-            state.Poll(V, false, ModifierKeys.None, 22);
-            Check.True(state.Poll(V, true, ModifierKeys.None, 30), "new physical down");
-        });
-        test("hotkeys: same-tick native presses retain source ordering", () =>
-        {
-            var state = Bound();
-            Check.True(state.Observe(HotkeySource.Hook, V, true, ModifierKeys.None, 10), "first down");
-            state.Observe(HotkeySource.Hook, V, false, ModifierKeys.None, 10);
-            Check.True(!state.Observe(HotkeySource.RawInput, V, true, ModifierKeys.None, 10), "same-tick delayed duplicate");
-            Check.True(state.Observe(HotkeySource.Hook, V, true, ModifierKeys.None, 10), "same-source next down");
-            state.Observe(HotkeySource.RawInput, V, false, ModifierKeys.None, 10);
-            Check.True(!state.Observe(HotkeySource.Hook, V, true, ModifierKeys.None, 11), "old same-tick up did not release hold");
-        });
-        test("hotkeys: native timestamp wrap remains ordered", () =>
-        {
-            var state = new HotkeyState();
-            state.Register(V, ModifierKeys.None, false, uint.MaxValue - 10);
-            Check.True(state.Observe(HotkeySource.Hook, V, true, ModifierKeys.None, uint.MaxValue - 5), "before wrap");
-            state.Observe(HotkeySource.Hook, V, false, ModifierKeys.None, 2);
-            Check.True(!state.Observe(HotkeySource.RawInput, V, true, ModifierKeys.None, uint.MaxValue - 5), "old before-wrap duplicate");
-            Check.True(state.Observe(HotkeySource.Hook, V, true, ModifierKeys.None, 5), "after wrap");
-        });
-        test("hotkey change: nothing runs while the shortcut is idle, only while it is held", PollsOnlyWhileHeld);
-        test("low: a key swallowed by another program activates once however long it is held", SwallowedKeyActivatesOnce);
         test("fix 9: the Windows key is recorded as part of the shortcut", () =>
         {
             Check.Equal(ModifierKeys.Windows, UiBehavior.WithWindowsKey(ModifierKeys.None, k => k == Key.LWin));
             Check.Equal(ModifierKeys.Windows | ModifierKeys.Shift, UiBehavior.WithWindowsKey(ModifierKeys.Shift, k => k == Key.RWin));
             Check.Equal(ModifierKeys.Control, UiBehavior.WithWindowsKey(ModifierKeys.Control, _ => false));
             var state = new HotkeyState();
-            state.Register(0x4A, ModifierKeys.Windows, false, 0);
-            Check.True(!state.Observe(HotkeySource.Hook, 0x4A, true, ModifierKeys.None, 10), "plain J must not toggle a Win+J shortcut");
-            state.Observe(HotkeySource.Hook, 0x4A, false, ModifierKeys.None, 20);
-            Check.True(state.Observe(HotkeySource.Hook, 0x4A, true, ModifierKeys.Windows, 30));
+            state.Bind(0x4A, ModifierKeys.Windows, false, 0);
+            Check.Equal(HotkeyChange.None, state.Report(0x4A, true, ModifierKeys.None, 10), "plain J must not toggle a Win+J shortcut");
+            state.Report(0x4A, false, ModifierKeys.None, 20);
+            Check.Equal(HotkeyChange.Pressed, state.Report(0x4A, true, ModifierKeys.Windows, 30));
         });
         test("low: input method and dead keys record the key that was pressed", () =>
         {
@@ -203,26 +143,6 @@ static class HotkeyCases
             mods.Observe(0x12, true); // VK_MENU generic
             Check.Equal(ModifierKeys.Alt, mods.Current, "VK_MENU maps to Alt modifier");
         });
-        test("hotkeys: physical poll recovers hold after dropped native up without sticking", () =>
-        {
-            var state = Bound();
-            Check.True(state.Observe(HotkeySource.Hook, V, true, ModifierKeys.None, 100), "hook down");
-            state.Observe(HotkeySource.RawInput, V, true, ModifierKeys.None, 100); // Windows saw the key too
-            // Native up is dropped/missed. Poll never saw down (e.g. fast tap).
-            // Poll runs after 50ms and sees key is physically up.
-            state.Poll(V, false, ModifierKeys.None, 150);
-            // Verify hold was released and next press works immediately:
-            Check.True(state.Observe(HotkeySource.Hook, V, true, ModifierKeys.None, 160), "recovered hold allows next press");
-        });
-        test("hotkeys: physical poll recovers after native up even without intermediate up sample", () =>
-        {
-            var state = Bound();
-            Check.True(state.Observe(HotkeySource.Hook, V, true, ModifierKeys.None, 10), "first hook down");
-            state.Observe(HotkeySource.Hook, V, false, ModifierKeys.None, 20);
-            // Poller was busy and never saw up sample at 20-39ms.
-            // Key is pressed down again at 70ms and only polled:
-            Check.True(state.Poll(V, true, ModifierKeys.None, 70), "poll activates after release window expires");
-        });
         test("hotkeys: modifier synchronize clears stale keys when physical state is up", () =>
         {
             var mods = new HotkeyModifiers();
@@ -243,88 +163,177 @@ static class HotkeyCases
         });
         test("hotkeys: dedicated non-typing keys bound without modifiers trigger while sprinting or crouching in-game", () =>
         {
-            const int vkInsert = 0x2D;
-            const int vkF1 = 0x70;
-            const int vkMouse4 = 0x05;
-
-            foreach (int dedicatedVk in new[] { vkInsert, vkF1, vkMouse4 })
+            foreach (int vk in new[] { 0x2D, 0x70, 0x05 }) // Insert, F1, Mouse 4
             {
                 var state = new HotkeyState();
-                state.Register(dedicatedVk, ModifierKeys.None, false, 0);
-
-                // Trigger while holding Shift (sprint)
-                Check.True(state.Observe(HotkeySource.Hook, dedicatedVk, true, ModifierKeys.Shift, 10), $"vk 0x{dedicatedVk:X2} should trigger with Shift held");
-                state.Observe(HotkeySource.Hook, dedicatedVk, false, ModifierKeys.Shift, 20);
-                Check.True(state.ConsumeRelease(), $"vk 0x{dedicatedVk:X2} release should fire");
-
-                // Trigger while holding Ctrl (crouch) via RawInput
-                Check.True(state.Observe(HotkeySource.RawInput, dedicatedVk, true, ModifierKeys.Control, 30), $"vk 0x{dedicatedVk:X2} should trigger with Ctrl held");
-                state.Observe(HotkeySource.RawInput, dedicatedVk, false, ModifierKeys.Control, 40);
-                Check.True(state.ConsumeRelease(), $"vk 0x{dedicatedVk:X2} raw release should fire");
-
-                // Trigger while holding Shift+Ctrl via Poll
-                state.Poll(dedicatedVk, false, ModifierKeys.None, 45);
-                Check.True(state.Poll(dedicatedVk, true, ModifierKeys.Shift | ModifierKeys.Control, 50), $"vk 0x{dedicatedVk:X2} should poll-trigger with Shift+Ctrl held");
-                state.Poll(dedicatedVk, false, ModifierKeys.None, 60);
-                Check.True(state.ConsumeRelease(), $"vk 0x{dedicatedVk:X2} poll release should fire");
-
-                // Explicit modifier binding (e.g. Ctrl+Insert) must still require exact modifier match
-                state.Register(dedicatedVk, ModifierKeys.Control, false, 100);
-                Check.True(!state.Observe(HotkeySource.Hook, dedicatedVk, true, ModifierKeys.None, 110), "Ctrl+Insert must not trigger on plain Insert");
-                state.Observe(HotkeySource.Hook, dedicatedVk, false, ModifierKeys.None, 120);
-                Check.True(state.Observe(HotkeySource.Hook, dedicatedVk, true, ModifierKeys.Control, 130), "Ctrl+Insert triggers when Ctrl is held");
+                state.Bind(vk, ModifierKeys.None, false, 0);
+                foreach (ModifierKeys held in new[] { ModifierKeys.Shift, ModifierKeys.Control, ModifierKeys.Shift | ModifierKeys.Control })
+                {
+                    Check.Equal(HotkeyChange.Pressed, state.Report(vk, true, held, 10), $"vk 0x{vk:X2} with {held} held");
+                    Check.Equal(HotkeyChange.Released, state.Report(vk, false, held, 20));
+                }
+                state.Bind(vk, ModifierKeys.Control, false, 100);
+                Check.Equal(HotkeyChange.None, state.Report(vk, true, ModifierKeys.None, 110), "Ctrl+Insert must not trigger on plain Insert");
+                state.Report(vk, false, ModifierKeys.None, 120);
+                Check.Equal(HotkeyChange.Pressed, state.Report(vk, true, ModifierKeys.Control, 130));
             }
         });
-    }
-
-    private static void SwallowedKeyActivatesOnce()
-    {
-        var state = Bound();
-        int fired = state.Observe(HotkeySource.Hook, V, true, ModifierKeys.None, 1000) ? 1 : 0;
-        int released = 0;
-        void Poll(uint time)
-        {
-            if (state.Poll(V, false, ModifierKeys.None, time)) fired++;
-            if (state.ConsumeRelease()) released++;
-        }
-        for (uint t = 1016; t < 2000; t += 16) Poll(t); // up to the longest repeat delay Windows offers
-        for (uint t = 2000; t < 3000; t += 33) { if (state.Observe(HotkeySource.Hook, V, true, ModifierKeys.None, t)) fired++; Poll(t + 16); }
-        Check.Equal(1, fired, "holding the key");
-        Check.Equal(0, released, "still held");
-        state.Observe(HotkeySource.Hook, V, false, ModifierKeys.None, 3010);
-        Check.True(state.ConsumeRelease(), "the real release still counts");
-        Check.True(!state.IsHeld);
-    }
-
-    private static void PollsOnlyWhileHeld()
-    {
-        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
-        using var window = new HwndSource(new HwndSourceParameters("MicMute idle regression") { ParentWindow = new IntPtr(-3), WindowStyle = 0, Width = 1, Height = 1 });
-        using var manager = new HotkeyManager(window.Handle);
-        var delay = typeof(HotkeyManager).GetMethod("NextPollDelay", flags)!;
-        var hook = typeof(HotkeyManager).GetField("_hookId", flags)!;
-        var state = (HotkeyState)typeof(HotkeyManager).GetField("_state", flags)!.GetValue(manager)!;
-        int Delay(int vk, bool mouse) => (int)delay.Invoke(manager, new object[] { vk, mouse })!;
-
-        Check.True(manager.Register(Key.F24, ModifierKeys.None));
-        Check.True((IntPtr)hook.GetValue(manager)! != IntPtr.Zero, "keyboard shortcuts use the hook");
-        Check.Equal(Timeout.Infinite, Delay(0x87, false), "an idle keyboard shortcut must sleep");
-        uint now = unchecked((uint)Environment.TickCount);
-        state.Observe(HotkeySource.Hook, 0x87, true, ModifierKeys.None, now + 50);
-        Check.Equal(16, Delay(0x87, false), "while held, a lost release must still be noticed");
-        state.Observe(HotkeySource.Hook, 0x87, false, ModifierKeys.None, now + 90);
-        Check.Equal(Timeout.Infinite, Delay(0x87, false), "and sleep again after the release");
-
-        Check.True(manager.Register(HotkeyManager.MouseXButton2Key, ModifierKeys.None));
-        Check.Equal(4, Delay(0x06, true), "mouse buttons still need the timer");
-        Check.True((IntPtr)hook.GetValue(manager)! == IntPtr.Zero, "a mouse shortcut must not keep a global keyboard hook");
     }
 
     private static HotkeyState Bound(ModifierKeys modifiers = ModifierKeys.None)
     {
         var state = new HotkeyState();
-        state.Register(V, modifiers, false, 0);
+        state.Bind(V, modifiers, false, 0);
         return state;
+    }
+
+    /// <summary>Checks the program itself: Windows functions it does not name cannot be called.</summary>
+    private static void CannotInterfere()
+    {
+        using var file = System.IO.File.OpenRead(typeof(App).Assembly.Location);
+        using var image = new PEReader(file);
+        MetadataReader code = image.GetMetadataReader();
+        var native = code.MethodDefinitions.Select(code.GetMethodDefinition).Where(m => (m.Attributes & System.Reflection.MethodAttributes.PinvokeImpl) != 0)
+            .Select(m => code.GetString(m.GetImport().Name)).ToHashSet();
+        Check.True(native.Any(n => n.StartsWith("RegisterRawInputDevices")), "the list must be readable");
+        foreach (string function in new[] { "SetWindowsHookEx", "RegisterHotKey", "BlockInput", "SendInput", "keybd_event", "mouse_event", "AttachThreadInput", "ClipCursor", "SetKeyboardState", "timeBeginPeriod", "SetPriorityClass" })
+            Check.True(!native.Any(n => n.StartsWith(function, StringComparison.Ordinal)), function + " can delay or change what other programs receive");
+    }
+
+    // An F key no keyboard has; other programs do not react to it.
+    private const Key TestKey = Key.F24;
+    private const byte TestVk = 0x87;
+
+    [DllImport("user32.dll")]
+    private static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+
+    private static void PressTestKey(bool down) => keybd_event(TestVk, 0, down ? 0u : 2u, UIntPtr.Zero);
+
+    private static bool Until(Func<bool> reached)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (!reached()) { if (clock.ElapsedMilliseconds > 3000) return false; Thread.Sleep(2); }
+        return true;
+    }
+
+    private static void WorksWhileWindowsAreBusy()
+    {
+        using var manager = new HotkeyManager();
+        int pressed = 0, released = 0, thread = 0;
+        manager.HotkeyPressed += () => { thread = Environment.CurrentManagedThreadId; Interlocked.Increment(ref pressed); };
+        manager.HotkeyReleased += () => Interlocked.Increment(ref released);
+        Check.True(manager.Register(TestKey, ModifierKeys.None));
+        Thread.Sleep(50);
+        try
+        {
+            // This thread stands in for the windows: it handles no messages at all meanwhile.
+            for (int i = 1; i <= 20; i++)
+            {
+                PressTestKey(true);
+                Check.True(Until(() => Volatile.Read(ref pressed) == i), $"press {i} must arrive although this thread is busy");
+                if (i % 5 == 0) { for (int r = 0; r < 5; r++) { PressTestKey(true); Thread.Sleep(20); } } // held long enough to repeat
+                Check.Equal(i, Volatile.Read(ref pressed), "repeats");
+                PressTestKey(false);
+                Check.True(Until(() => Volatile.Read(ref released) == i), $"release {i}");
+            }
+            Check.True(thread != Environment.CurrentManagedThreadId);
+
+            manager.Unregister();
+            Thread.Sleep(50);
+            PressTestKey(true); Thread.Sleep(60); PressTestKey(false); Thread.Sleep(60);
+            Check.Equal(20, pressed, "nothing while a new shortcut is being recorded");
+
+            PressTestKey(true);
+            Check.True(manager.Register(TestKey, ModifierKeys.None)); // as when recording ends: the key is still down
+            Thread.Sleep(60); PressTestKey(true); Thread.Sleep(60);
+            Check.Equal(20, pressed, "the key press that chose the shortcut must not mute");
+            PressTestKey(false); Thread.Sleep(60); PressTestKey(true);
+            Check.True(Until(() => Volatile.Read(ref pressed) == 21), "the next press must");
+            manager.Unregister();
+            Check.True(Until(() => Volatile.Read(ref released) == 21), "push-to-talk must close when the shortcut goes away while held");
+        }
+        finally { PressTestKey(false); }
+    }
+
+    private static void KeyReachesOtherPrograms()
+    {
+        using var manager = new HotkeyManager();
+        int pressed = 0;
+        manager.HotkeyPressed += () => Interlocked.Increment(ref pressed);
+        manager.Register(TestKey, ModifierKeys.None);
+        Thread.Sleep(50);
+        [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+        try
+        {
+            PressTestKey(true);
+            // Windows updates this state only for keys that no program has swallowed.
+            Check.True(Until(() => (GetAsyncKeyState(TestVk) & 0x8000) != 0), "the key must stay visible to everyone");
+            Check.True(Until(() => Volatile.Read(ref pressed) == 1));
+        }
+        finally { PressTestKey(false); }
+        Check.True(Until(() => (GetAsyncKeyState(TestVk) & 0x8000) == 0));
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RawDevice { public ushort Page, Usage; public uint Flags; public IntPtr Window; }
+
+    [DllImport("user32.dll")]
+    private static extern bool RegisterRawInputDevices(RawDevice[] devices, uint count, uint size);
+
+    private static void WorksWithoutEvents()
+    {
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        using var manager = new HotkeyManager();
+        int pressed = 0, released = 0;
+        manager.HotkeyPressed += () => Interlocked.Increment(ref pressed);
+        manager.HotkeyReleased += () => Interlocked.Increment(ref released);
+        manager.Register(TestKey, ModifierKeys.None);
+        Thread.Sleep(50);
+        Check.True(RegisterRawInputDevices(new[] { new RawDevice { Page = 1, Usage = 6, Flags = 1 } }, 1, (uint)Marshal.SizeOf<RawDevice>()), "switch the events off");
+        typeof(HotkeyManager).GetField("_keyboardEventsMissing", flags)!.SetValue(manager, true);
+        PostTestMessage(manager);
+        try
+        {
+            for (int i = 1; i <= 5; i++)
+            {
+                PressTestKey(true);
+                Check.True(Until(() => Volatile.Read(ref pressed) == i), $"press {i}");
+                Thread.Sleep(80);
+                Check.Equal(i, pressed, "one press, however long it is held");
+                PressTestKey(false);
+                Check.True(Until(() => Volatile.Read(ref released) == i), $"release {i}");
+            }
+        }
+        finally { PressTestKey(false); }
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+
+    /// <summary>Wakes the input thread, so it looks at its settings again.</summary>
+    private static void PostTestMessage(HotkeyManager manager) => PostMessage(
+        (IntPtr)typeof(HotkeyManager).GetField("_window", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(manager)!, 0, IntPtr.Zero, IntPtr.Zero);
+
+    private static void SleepsWhileIdle()
+    {
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        using var manager = new HotkeyManager();
+        var state = (HotkeyState)typeof(HotkeyManager).GetField("_state", flags)!.GetValue(manager)!;
+        uint Delay(int vk) => (uint)typeof(HotkeyManager).GetMethod("PollDelay", flags)!.Invoke(manager, new object[] { vk })!;
+        manager.Register(TestKey, ModifierKeys.None);
+        Thread.Sleep(50);
+        Check.Equal(uint.MaxValue, Delay(TestVk), "an idle keyboard shortcut must sleep");
+        Check.Equal(uint.MaxValue, Delay(0), "and so must no shortcut");
+        Check.Equal(4u, Delay(0x06), "mouse buttons need the timer");
+        try
+        {
+            PressTestKey(true);
+            Check.True(Until(() => state.IsHeld));
+            Check.Equal(16u, Delay(TestVk), "while held, a lost release must still be noticed");
+        }
+        finally { PressTestKey(false); }
+        Check.True(Until(() => !state.IsHeld));
+        Check.Equal(uint.MaxValue, Delay(TestVk), "and sleep again after the release");
     }
 
     [DllImport("user32.dll", SetLastError = true)]
@@ -335,7 +344,6 @@ static class HotkeyCases
 
     private static void SharesShortcutWithoutReservingIt()
     {
-        // No keys are injected and no clipboard/microphone/settings are touched.
         // A message-only test window temporarily reserves an unused Ctrl+Shift+F13..F24 chord.
         using var window = new HwndSource(new HwndSourceParameters("MicMute shortcut coexistence regression")
         {
@@ -351,7 +359,7 @@ static class HotkeyCases
         Check.True(key != 0, "could not find an unused diagnostic shortcut");
         try
         {
-            using var observer = new HotkeyManager(window.Handle);
+            using var observer = new HotkeyManager();
             Check.True(observer.Register(KeyInterop.KeyFromVirtualKey((int)key), ModifierKeys.Control | ModifierKeys.Shift),
                 "MicMute must observe a shortcut even when another client already uses it");
             Check.True(UnregisterHotKey(window.Handle, otherClientId), "release diagnostic reservation");
@@ -363,34 +371,41 @@ static class HotkeyCases
 
     private static void RawPackets()
     {
-        int header = 8 + 2 * IntPtr.Size;
+        int header = RawKeyboardPacket.HeaderSize;
         uint packetSize = (uint)(header + 16);
-        IntPtr memory = Marshal.AllocHGlobal(128);
-        try
+        var bytes = new byte[RawKeyboardPacket.Capacity];
+        void Set16(int at, ushort value) => BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(at), value);
+        void Set32(int at, uint value) => BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(at), value);
+        bool Read(uint read, uint size, out int vk, out bool down) => RawKeyboardPacket.TryRead(bytes, read, size, out vk, out down);
+        Set32(0, 1);
+        Set32(4, packetSize);
+        Set16(header + 6, V);
+        Set32(header + 8, 0x100);
+        Check.True(Read(packetSize, 128, out int key, out bool isDown), "valid down");
+        Check.Equal(V, key);
+        Check.True(isDown, "make event");
+        foreach (uint read in new[] { 0u, uint.MaxValue, (uint)header - 1, packetSize - 1, 129u })
+            Check.True(!Read(read, 128, out _, out _), "invalid read length");
+        Check.True(!Read(packetSize, packetSize - 1, out _, out _), "size mismatch");
+        Check.True(!Read(packetSize, 129, out _, out _), "larger than the buffer");
+        Set32(4, 128);
+        Check.True(!Read(packetSize, 128, out _, out _), "truncated declared packet");
+        Set32(4, packetSize);
+        Set16(header + 2, 1);
+        Set32(header + 8, 0x101);
+        Check.True(Read(packetSize, 128, out _, out isDown) && !isDown, "valid release");
+        Set16(header + 2, 0);
+        Set32(header + 8, 0);
+        Check.True(Read(packetSize, 128, out _, out isDown) && isDown, "message 0 accepted");
+        foreach ((int generic, ushort scan, ushort flags, int expected) in new[] { (0x10, 0x2A, 0, 0xA0), (0x10, 0x36, 0, 0xA1), (0x11, 0x1D, 0, 0xA2), (0x11, 0x1D, 2, 0xA3), (0x12, 0x38, 0, 0xA4), (0x12, 0x38, 2, 0xA5) }.Select(x => (x.Item1, (ushort)x.Item2, (ushort)x.Item3, x.Item4)))
         {
-            for (int i = 0; i < 128; i++) Marshal.WriteByte(memory, i, 0);
-            Marshal.WriteInt32(memory, 0, 1);
-            Marshal.WriteInt32(memory, 4, (int)packetSize);
-            Marshal.WriteInt16(memory, header + 6, V);
-            Marshal.WriteInt32(memory, header + 8, 0x100);
-            Check.True(RawKeyboardPacket.TryRead(memory, packetSize, 128, 128, out int vk, out bool down), "valid down");
-            Check.Equal(V, vk);
-            Check.True(down, "make event");
-            foreach (uint read in new[] { 0u, uint.MaxValue, (uint)header - 1, packetSize - 1, 129u })
-                Check.True(!RawKeyboardPacket.TryRead(memory, read, 128, 128, out _, out _), "invalid read length");
-            Check.True(!RawKeyboardPacket.TryRead(memory, packetSize, packetSize - 1, 128, out _, out _), "size mismatch");
-            Marshal.WriteInt32(memory, 4, 128);
-            Check.True(!RawKeyboardPacket.TryRead(memory, packetSize, 128, 128, out _, out _), "truncated declared packet");
-            Marshal.WriteInt32(memory, 4, (int)packetSize);
-            Marshal.WriteInt16(memory, header + 2, 1);
-            Marshal.WriteInt32(memory, header + 8, 0x101);
-            Check.True(RawKeyboardPacket.TryRead(memory, packetSize, 128, 128, out _, out down) && !down, "valid release");
-            Marshal.WriteInt16(memory, header + 2, 0);
-            Marshal.WriteInt32(memory, header + 8, 0);
-            Check.True(RawKeyboardPacket.TryRead(memory, packetSize, 128, 128, out _, out down) && down, "message 0 accepted");
-            Marshal.WriteInt32(memory, 0, 0);
-            Check.True(!RawKeyboardPacket.TryRead(memory, packetSize, 128, 128, out _, out _), "mouse rejected");
+            Set16(header, scan); Set16(header + 2, flags); Set16(header + 6, (ushort)generic);
+            Check.True(Read(packetSize, 128, out key, out _));
+            Check.Equal(expected, key, "left and right modifiers");
         }
-        finally { Marshal.FreeHGlobal(memory); }
+        Set16(header + 6, 255);
+        Check.True(!Read(packetSize, 128, out _, out _), "the filler part of a longer key code");
+        Set32(0, 0);
+        Check.True(!Read(packetSize, 128, out _, out _), "mouse rejected");
     }
 }

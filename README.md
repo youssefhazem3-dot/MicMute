@@ -34,15 +34,15 @@ A small tray app for Windows 10 and 11. It never listens to your microphone, it 
 
 | Package | Size | You need |
 | :--- | :--- | :--- |
-| [**MicMute-win-x64.zip**](https://github.com/youssefhazem3-dot/MicMute/releases/latest/download/MicMute-win-x64.zip) (recommended) | 0.6 MB | [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) |
-| [**MicMute-win-x64-standalone.zip**](https://github.com/youssefhazem3-dot/MicMute/releases/latest/download/MicMute-win-x64-standalone.zip) | 58 MB | Nothing else |
+| [**MicMute-win-x64.zip**](https://github.com/youssefhazem3-dot/MicMute/releases/latest/download/MicMute-win-x64.zip) (recommended) | 0.6 MB | [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) |
+| [**MicMute-win-x64-standalone.zip**](https://github.com/youssefhazem3-dot/MicMute/releases/latest/download/MicMute-win-x64-standalone.zip) | 61 MB | Nothing else |
 
 Unpack the `.zip` and start `MicMute.exe`. There is no installer.
 
 If Windows asks for the .NET Desktop Runtime, install it with one command:
 
 ```powershell
-winget install Microsoft.DotNet.DesktopRuntime.8
+winget install Microsoft.DotNet.DesktopRuntime.10
 ```
 
 If Windows blocks the downloaded file, right-click `MicMute.exe`, open **Properties** and tick **Unblock**. Every release includes `SHA256SUMS.txt`, so you can check your download.
@@ -68,6 +68,8 @@ If Windows blocks the downloaded file, right-click `MicMute.exe`, open **Propert
 **Light on your PC**
 - About 20 MB of memory and no measurable CPU use while it waits in the tray.
 - Animations are short, never use the graphics card and follow the Windows **Animation effects** setting.
+- MicMute only gets a copy of each key press, so it never delays your keyboard or mouse in games.
+- While the popup is on screen, Windows shows a full-screen game one frame later. Switch the popup off, or use the sound instead, if you want to avoid that.
 
 **Private**
 - No recording, no analytics, no account. The only connection is the update check on GitHub.
@@ -93,7 +95,7 @@ If something goes wrong, details are in `error.log` in the settings folder. The 
 
 ## Build from source
 
-You need the [.NET 8 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) on 64-bit Windows.
+You need the [.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) on 64-bit Windows.
 
 ```powershell
 git clone https://github.com/youssefhazem3-dot/MicMute.git
@@ -121,7 +123,7 @@ MicMute/
 ├── src/MicMute/
 │   ├── Assets/            Icon, manifest, Figtree typeface and sounds
 │   ├── Audio/             Microphone control (WASAPI), device tracking and sounds
-│   ├── Hotkeys/           Keyboard hook, Raw Input and shortcut state
+│   ├── Hotkeys/           Keyboard events (Raw Input) and shortcut state
 │   ├── Platform/          Startup, updates, administrator mode and logging
 │   ├── Settings/          Settings file, backup and portable mode
 │   └── UI/                Windows, popup, tray menu, text and motion

@@ -36,7 +36,6 @@ static class UiCases
         test(nameof(ClampsWindowBoundsWithinWorkArea), ClampsWindowBoundsWithinWorkArea);
         test(nameof(NarrowWorkAreaResizesWindowAndAllowsHorizontalAccess), NarrowWorkAreaResizesWindowAndAllowsHorizontalAccess);
         test(nameof(MainWindowAppliesAdaptiveConstraintsAndScrollsOnSmallWorkArea), MainWindowAppliesAdaptiveConstraintsAndScrollsOnSmallWorkArea);
-        test(nameof(ApplicationIconIntegrityAndNoLegacyIconsRemain), ApplicationIconIntegrityAndNoLegacyIconsRemain);
         test(nameof(TrayContextMenuHasCompactDimensionsAndRoundedConfiguration), TrayContextMenuHasCompactDimensionsAndRoundedConfiguration);
         test(nameof(MutedIndicatorUsesCommonlyUsedRedAndEliminatesBloodTones), MutedIndicatorUsesCommonlyUsedRedAndEliminatesBloodTones);
         test(nameof(MainWindowCornersHaveNoClippedDropShadowArtifacts), MainWindowCornersHaveNoClippedDropShadowArtifacts);
@@ -168,12 +167,12 @@ static class UiCases
             window.ApplyTheme(true);
             var light = (System.Windows.Media.SolidColorBrush)window.borderPanel.Background;
             Check.True(light.Color.R > 200, "light OSD should use a light surface");
-            var lightGlyph = (System.Windows.Media.SolidColorBrush)window.activeGlyph.Fill;
+            var lightGlyph = (System.Windows.Media.SolidColorBrush)window.activeGlyph.Brush!;
             Check.True(lightGlyph.Color.R < 100, "active glyph must contrast with the light surface");
             window.ApplyTheme(false);
             var dark = (System.Windows.Media.SolidColorBrush)window.borderPanel.Background;
             Check.True(dark.Color.R < 60, "dark OSD should use a dark surface");
-            var darkGlyph = (System.Windows.Media.SolidColorBrush)window.activeGlyph.Fill;
+            var darkGlyph = (System.Windows.Media.SolidColorBrush)window.activeGlyph.Brush!;
             Check.True(darkGlyph.Color.R > 180, "active glyph must contrast with the dark surface");
         }
         finally { window.Close(); }
@@ -297,19 +296,19 @@ static class UiCases
             // Success message should set checkmark icon
             typeof(MainWindow).GetMethod("ShowTemporaryStatus", flags)!.Invoke(window, new object[] { "Shortcut changed successfully." });
             Check.Equal("Shortcut changed successfully.", new System.Windows.Documents.TextRange(window.tbWarningMessage.ContentStart, window.tbWarningMessage.ContentEnd).Text);
-            Check.True(window.pathWarningIcon!.Data != null, "pathWarningIcon data must be set");
+            Check.True(window.pathWarningIcon!.Kind == IconKind.Check, "a success message must show the check mark");
 
             // Warning message should set warning triangle icon
             typeof(MainWindow).GetMethod("ShowWarningMessage", flags)!.Invoke(window, new object[] { "No active audio capture devices found.", "" });
-            Check.True(window.pathWarningIcon!.Data != null, "pathWarningIcon data must be set on warning");
+            Check.True(window.pathWarningIcon!.Kind == IconKind.Warning, "a problem must show the warning sign");
 
             // Verify dark mode brushes are monochrome and input caret is light
             typeof(MainWindow).GetMethod("SetLightMode", flags)!.Invoke(window, new object[] { false });
-            var darkBg = (System.Windows.Media.SolidColorBrush)window.Resources["WarningBgBrush"];
-            var darkBorder = (System.Windows.Media.SolidColorBrush)window.Resources["WarningBorderBrush"];
-            var darkText = (System.Windows.Media.SolidColorBrush)window.Resources["WarningTextBrush"];
-            Check.True(darkBg.Color.R == darkBg.Color.G && darkBg.Color.G == darkBg.Color.B, "dark WarningBgBrush must be neutral monochrome");
-            Check.True(darkBorder.Color.R == darkBorder.Color.G && darkBorder.Color.G == darkBorder.Color.B, "dark WarningBorderBrush must be neutral monochrome");
+            var darkBg = (System.Windows.Media.SolidColorBrush)window.Resources["CardBrush"];
+            var darkBorder = (System.Windows.Media.SolidColorBrush)window.Resources["LineBrush"];
+            var darkText = (System.Windows.Media.SolidColorBrush)window.Resources["TextBrush"];
+            Check.True(ThemeCases.IsNeutral(darkBg.Color), "dark WarningBgBrush must be neutral monochrome");
+            Check.True(ThemeCases.IsNeutral(darkBorder.Color), "dark WarningBorderBrush must be neutral monochrome");
             Check.True(darkText.Color.R > 200 && darkText.Color.G > 200 && darkText.Color.B > 200, "dark WarningTextBrush must be white/near-white");
             Check.True(Math.Abs(darkText.Color.R - darkText.Color.B) <= 2, "dark WarningTextBrush must be neutral");
             var darkOsdCaret = (System.Windows.Media.SolidColorBrush)window.txtOsdDuration.CaretBrush;
@@ -319,11 +318,11 @@ static class UiCases
 
             // Verify light mode brushes are monochrome and input caret is dark
             typeof(MainWindow).GetMethod("SetLightMode", flags)!.Invoke(window, new object[] { true });
-            var lightBg = (System.Windows.Media.SolidColorBrush)window.Resources["WarningBgBrush"];
-            var lightBorder = (System.Windows.Media.SolidColorBrush)window.Resources["WarningBorderBrush"];
-            var lightText = (System.Windows.Media.SolidColorBrush)window.Resources["WarningTextBrush"];
-            Check.True(lightBg.Color.R == lightBg.Color.G && lightBg.Color.G == lightBg.Color.B, "light WarningBgBrush must be neutral monochrome");
-            Check.True(lightBorder.Color.R == lightBorder.Color.G && lightBorder.Color.G == lightBorder.Color.B, "light WarningBorderBrush must be neutral monochrome");
+            var lightBg = (System.Windows.Media.SolidColorBrush)window.Resources["CardBrush"];
+            var lightBorder = (System.Windows.Media.SolidColorBrush)window.Resources["LineBrush"];
+            var lightText = (System.Windows.Media.SolidColorBrush)window.Resources["TextBrush"];
+            Check.True(ThemeCases.IsNeutral(lightBg.Color), "light WarningBgBrush must be neutral monochrome");
+            Check.True(ThemeCases.IsNeutral(lightBorder.Color), "light WarningBorderBrush must be neutral monochrome");
             Check.True(lightText.Color.R < 100 && lightText.Color.G < 100 && lightText.Color.B < 100, "light WarningTextBrush must be dark neutral");
             Check.True(lightText.Color.R != 239 && lightText.Color.R != 220, "light WarningTextBrush must not be red");
             var lightOsdCaret = (System.Windows.Media.SolidColorBrush)window.txtOsdDuration.CaretBrush;
@@ -394,26 +393,10 @@ static class UiCases
         using var reader = new System.IO.StreamReader(stream!);
         string rawXaml = reader.ReadToEnd();
 
-        // Verify the hero button style and titlebar use the studio condenser app logo vector geometry
-        const string appLogoVectorPrefix = "F1M12,14.6207084655762L11.859619140625,14.9596195220947";
-        Check.True(rawXaml.Contains(appLogoVectorPrefix), "MainWindow.xaml must contain the app logo vector geometry");
-
-        // Verify 32x32 icon sizing in hero button for prominent glass presence
-        Check.True(rawXaml.Contains(@"<Grid Width=""32"" Height=""32"""), "hero button microphone must use 32x32 dimensions");
-
-        // Verify muted trigger in MicToggleButtonStyle sets icon to White to match app logo
-        Check.True(System.Text.RegularExpressions.Regex.IsMatch(rawXaml, "x:Name=\"mutedIcon\"\\s+Fill=\"#FFFFFF\""),
-            "Muted state must show a white hero icon matching the app logo");
-
         // Verify blood-red coagulated dark tones are eliminated in favor of standard balanced UI red
         Check.True(!rawXaml.Contains("#FF420D0D"), "Dark coagulated blood tone #FF420D0D must not exist in MainWindow.xaml");
         Check.True(!rawXaml.Contains("#FF6E1515"), "Dark blood tone #FF6E1515 must not exist in MainWindow.xaml");
         Check.True(!rawXaml.Contains("#35801818"), "Dark blood ambient tone #35801818 must not exist in MainWindow.xaml");
-        Check.True(rawXaml.Contains("#FFEF4444") && rawXaml.Contains("#FFDC2626"),
-            "Hero lens muted state must use standard balanced UI red (#FFEF4444, #FFDC2626)");
-
-        // Verify old dead generic clipart path is completely removed
-        Check.True(!rawXaml.Contains("M12,2.5 C9.93,2.5 8.25,4.18"), "Old dead generic microphone path must not exist in MainWindow.xaml");
     }
 
     private static void DispatcherCoalescesRefreshesAndCancelsDisposedWork()
@@ -603,47 +586,6 @@ static class UiCases
         finally { window.Close(); }
     }
 
-    private static void ApplicationIconIntegrityAndNoLegacyIconsRemain()
-    {
-        // 1. Verify embedded resource MicMute.app.ico in App assembly
-        var assembly = typeof(App).Assembly;
-        using var stream = assembly.GetManifestResourceStream("MicMute.app.ico");
-        Check.True(stream != null, "MicMute.app.ico embedded resource must exist");
-        Check.Equal(21305, stream!.Length);
-
-        // 2. Read resource stream bytes and verify ICO header and 7 frames
-        byte[] icoBytes = new byte[stream.Length];
-        stream.Seek(0, System.IO.SeekOrigin.Begin);
-        stream.Read(icoBytes, 0, icoBytes.Length);
-
-        ushort reserved = BitConverter.ToUInt16(icoBytes, 0);
-        ushort type = BitConverter.ToUInt16(icoBytes, 2);
-        ushort count = BitConverter.ToUInt16(icoBytes, 4);
-        Check.Equal(0, (int)reserved);
-        Check.Equal(1, (int)type);
-        Check.Equal(7, (int)count);
-
-        byte[] expectedSizes = [16, 24, 32, 48, 64, 128, 0];
-        for (int i = 0; i < 7; i++)
-        {
-            int entryOffset = 6 + i * 16;
-            byte w = icoBytes[entryOffset];
-            byte h = icoBytes[entryOffset + 1];
-            Check.Equal((int)expectedSizes[i], (int)w);
-            Check.Equal((int)expectedSizes[i], (int)h);
-        }
-
-        // 3. Ensure no stale 116,602-byte legacy icon file exists in the current output directory
-        string baseDir = AppContext.BaseDirectory;
-        string localIco = System.IO.Path.Combine(baseDir, "app.ico");
-        if (System.IO.File.Exists(localIco))
-        {
-            long len = new System.IO.FileInfo(localIco).Length;
-            Check.True(len != 116602, "Legacy 116,602-byte gold icon must not exist in output directory");
-            Check.Equal(21305, (int)len);
-        }
-    }
-
     private static void TrayContextMenuHasCompactDimensionsAndRoundedConfiguration()
     {
         using var menu = new App.LiquidGlassContextMenu();
@@ -765,27 +707,6 @@ static class UiCases
             Check.True(!osdXaml.Contains(c), $"OsdWindow.xaml must not contain blood color {c}");
         }
 
-        // Assert standard UI red colors are present
-        Check.True(mwXaml.Contains("#FFEF4444"), "MainWindow.xaml must use standard UI red #FFEF4444");
-        Check.True(mwXaml.Contains("#FFF87171"), "MainWindow.xaml must use standard UI red highlight #FFF87171");
-        Check.True(osdXaml.Contains("#F87171"), "OsdWindow.xaml must use standard UI red #F87171");
-
-        // Assert OsdWindow runtime brushes use standard UI red and not legacy muddy crimson
-        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
-        var lightMutedField = typeof(OsdWindow).GetField("BrushLightMutedText", flags);
-        Check.True(lightMutedField != null, "BrushLightMuted field must exist on OsdWindow");
-        var lightMuted = (System.Windows.Media.SolidColorBrush)lightMutedField!.GetValue(null)!;
-        Check.Equal(System.Windows.Media.Color.FromRgb(0xDC, 0x26, 0x26), lightMuted.Color, "BrushLightMuted must be #DC2626");
-
-        var mutedBorderField = typeof(OsdWindow).GetField("BrushMutedBorder", flags);
-        Check.True(mutedBorderField != null, "BrushMutedBorder field must exist on OsdWindow");
-        var mutedBorder = (System.Windows.Media.SolidColorBrush)mutedBorderField!.GetValue(null)!;
-        Check.Equal(System.Windows.Media.Color.FromRgb(0xF8, 0x71, 0x71), mutedBorder.Color, "BrushMutedBorder must be #F87171");
-
-        var mutedTextField = typeof(OsdWindow).GetField("BrushMutedText", flags);
-        Check.True(mutedTextField != null, "BrushMutedText field must exist on OsdWindow");
-        var mutedText = (System.Windows.Media.SolidColorBrush)mutedTextField!.GetValue(null)!;
-        Check.Equal(System.Windows.Media.Color.FromRgb(0xF8, 0x71, 0x71), mutedText.Color, "BrushMutedText must be #F87171");
     }
 
     private static void MainWindowCornersHaveNoClippedDropShadowArtifacts()
@@ -1489,12 +1410,11 @@ static class UiCases
             Check.Equal(AppFont.Title, window.tbStatus.FontSize);
             Check.Equal(System.Windows.FontWeights.SemiBold, window.tbStatus.FontWeight);
             var activeTextBrush = (System.Windows.Media.SolidColorBrush)window.tbStatus.Foreground;
-            Check.Equal(System.Windows.Media.Colors.White, activeTextBrush.Color, "Active text must be pure white");
-            var activeBorderBrush = (System.Windows.Media.SolidColorBrush)window.borderPanel.BorderBrush;
-            Check.Equal(System.Windows.Media.Colors.White, activeBorderBrush.Color, "Active border must be pure white #FFFFFF");
+            Check.Equal(Theme.Dark.Text, activeTextBrush.Color);
+            Check.Equal(Theme.Dark.Text, ((System.Windows.Media.SolidColorBrush)window.borderPanel.BorderBrush).Color);
             Check.Equal(System.Windows.Media.Color.FromRgb(0x00, 0x00, 0x00), shadow.Color, "Active shadow must be clean black #000000");
-            var activeGlyphBrush = (System.Windows.Media.SolidColorBrush)window.activeGlyph.Fill;
-            Check.Equal(System.Windows.Media.Colors.White, activeGlyphBrush.Color, "Active glyph must be pure white");
+            var activeGlyphBrush = (System.Windows.Media.SolidColorBrush)window.activeGlyph.Brush!;
+            Check.Equal(Theme.Dark.Text, activeGlyphBrush.Color);
             var activeBg = (System.Windows.Media.SolidColorBrush)window.borderPanel.Background;
             Check.True(activeBg.Color.R < 40, "Active background disc must be dark surface");
 
@@ -1505,14 +1425,14 @@ static class UiCases
             Check.Equal(AppFont.Title, window.tbStatus.FontSize);
             Check.Equal(System.Windows.FontWeights.SemiBold, window.tbStatus.FontWeight);
             var mutedTextBrush = (System.Windows.Media.SolidColorBrush)window.tbStatus.Foreground;
-            Check.Equal(System.Windows.Media.Color.FromRgb(0xF8, 0x71, 0x71), mutedTextBrush.Color, "Muted text must be coral red #F87171");
+            Check.Equal(Theme.Dark.RedText, mutedTextBrush.Color);
             var mutedBorderBrush = (System.Windows.Media.SolidColorBrush)window.borderPanel.BorderBrush;
-            Check.Equal(System.Windows.Media.Color.FromRgb(0xF8, 0x71, 0x71), mutedBorderBrush.Color, "Muted border must be coral red #F87171");
-            Check.Equal(System.Windows.Media.Color.FromRgb(0xEF, 0x44, 0x44), shadow.Color, "Muted glow must be coral red #EF4444");
-            var mutedGlyphBrush = (System.Windows.Media.SolidColorBrush)window.mutedGlyph.Fill;
-            Check.Equal(System.Windows.Media.Color.FromRgb(0xF8, 0x71, 0x71), mutedGlyphBrush.Color, "Muted glyph must be coral red #F87171");
+            Check.Equal(Theme.Dark.RedText, mutedBorderBrush.Color);
+            Check.Equal(Theme.Dark.Red, shadow.Color);
+            var mutedGlyphBrush = (System.Windows.Media.SolidColorBrush)window.mutedGlyph.Brush!;
+            Check.Equal(Theme.Dark.RedText, mutedGlyphBrush.Color);
             var mutedSlashBrush = (System.Windows.Media.SolidColorBrush)window.muteSlash.Stroke;
-            Check.Equal(System.Windows.Media.Color.FromRgb(0xF8, 0x71, 0x71), mutedSlashBrush.Color, "Muted slash must be coral red #F87171");
+            Check.Equal(Theme.Dark.RedText, mutedSlashBrush.Color);
             var mutedBg = (System.Windows.Media.SolidColorBrush)window.borderPanel.Background;
             Check.True(mutedBg.Color.R < 40, "Muted background disc must be dark surface");
         }
@@ -1586,13 +1506,7 @@ static class UiCases
         string osdXaml = osdReader.ReadToEnd();
         Check.True(osdXaml.Contains(@"FontFamily=""{x:Static m:AppFont.Family}""") && !osdXaml.Contains("Segoe"), "OsdWindow XAML must take its font from AppFont");
 
-        // 2. High brightness palette verification in dark mode (+10% white, +20% gray)
-        Check.True(rawXaml.Contains(@"<SolidColorBrush x:Key=""TitleTextBrush"" Color=""#FFFFFF"" />"), "TitleTextBrush must be pure white (#FFFFFF)");
-        Check.True(rawXaml.Contains(@"<SolidColorBrush x:Key=""TextWhiteBrush"" Color=""#FFFFFF"" />"), "TextWhiteBrush must be pure white (#FFFFFF)");
-        Check.True(rawXaml.Contains(@"<SolidColorBrush x:Key=""TextGrayBrush"" Color=""#C1C1CC"" />"), "TextGrayBrush must be 20% brighter gray (#C1C1CC)");
-        Check.True(rawXaml.Contains(@"<SolidColorBrush x:Key=""TextDimBrush"" Color=""#888892"" />"), "TextDimBrush must be 20% brighter (#888892)");
-
-        // 3. Runtime instance verification
+        // 2. Runtime instance verification
         using var audio = TestAudio.WithoutMicrophone();
         var window = new MainWindow(audio);
         try
@@ -1602,11 +1516,6 @@ static class UiCases
             Check.True(window.Icon != null, "MainWindow.Icon must be populated from embedded multi-resolution icon");
             Check.Equal(AppFont.Family, window.FontFamily, "MainWindow must use the app's font");
 
-            var titleBrush = (System.Windows.Media.SolidColorBrush)window.Resources["TitleTextBrush"];
-            Check.Equal(System.Windows.Media.Color.FromRgb(255, 255, 255), titleBrush.Color);
-
-            var grayBrush = (System.Windows.Media.SolidColorBrush)window.Resources["TextGrayBrush"];
-            Check.Equal(System.Windows.Media.Color.FromRgb(193, 193, 204), grayBrush.Color);
         }
         finally
         {
@@ -1638,45 +1547,12 @@ static class UiCases
             Check.True(window.themeTransitionOverlay != null, "themeTransitionOverlay must be bound at runtime");
             Check.True(window.themeIconRot != null, "themeIconRot must be bound at runtime");
 
-            // 4. Verify Theme resources are frozen for zero-stutter rendering
-            window.cbLightMode.IsChecked = true;
-            if (window.Resources["AccentBrush"] is System.Windows.Media.Brush lightAccent)
+            // 4. Theme brushes are shared and frozen, so changing the theme never stutters
+            foreach (bool light in new[] { true, false })
             {
-                Check.True(lightAccent.IsFrozen, "Light mode AccentBrush must be frozen for zero-stutter rendering");
-            }
-            if (window.Resources["WindowBgBrush"] is System.Windows.Media.Brush lightBg)
-            {
-                Check.True(lightBg.IsFrozen, "Light mode WindowBgBrush must be frozen for zero-stutter rendering");
-            }
-            if (window.Resources["StatusCapsuleBorderBrush"] is System.Windows.Media.SolidColorBrush lightBorder)
-            {
-                Check.True(lightBorder.Color.A > 20, "StatusCapsuleBorderBrush must have visible alpha in Light Mode");
-                Check.True(lightBorder.IsFrozen, "Light mode StatusCapsuleBorderBrush must be frozen");
-            }
-            if (window.borderStatusCapsule != null)
-            {
-                Check.Equal(new System.Windows.Thickness(1), window.borderStatusCapsule.BorderThickness);
-                Check.True(window.borderStatusCapsule.BorderBrush != null, "borderStatusCapsule must have BorderBrush in Light Mode");
-            }
-
-            window.cbLightMode.IsChecked = false;
-            if (window.Resources["AccentBrush"] is System.Windows.Media.Brush darkAccent)
-            {
-                Check.True(darkAccent.IsFrozen, "Dark mode AccentBrush must be frozen for zero-stutter rendering");
-            }
-            if (window.Resources["WindowBgBrush"] is System.Windows.Media.Brush darkBg)
-            {
-                Check.True(darkBg.IsFrozen, "Dark mode WindowBgBrush must be frozen for zero-stutter rendering");
-            }
-            if (window.Resources["StatusCapsuleBorderBrush"] is System.Windows.Media.SolidColorBrush darkBorder)
-            {
-                Check.True(darkBorder.Color.A > 20, "StatusCapsuleBorderBrush must have visible alpha in Dark Mode");
-                Check.True(darkBorder.IsFrozen, "Dark mode StatusCapsuleBorderBrush must be frozen");
-            }
-            if (window.borderStatusCapsule != null)
-            {
-                Check.Equal(new System.Windows.Thickness(1), window.borderStatusCapsule.BorderThickness);
-                Check.True(window.borderStatusCapsule.BorderBrush != null, "borderStatusCapsule must have BorderBrush in Dark Mode");
+                window.cbLightMode.IsChecked = light;
+                foreach ((string name, System.Windows.Media.SolidColorBrush brush) in Theme.Of(light).Brushes)
+                    Check.True(brush.IsFrozen && ReferenceEquals(brush, window.Resources[name]), name + " must be the shared, frozen brush");
             }
         }
         finally
@@ -1727,7 +1603,7 @@ static class UiCases
             // Verify light mode moon geometry and angle
             window.cbLightMode.IsChecked = true;
             Check.True(window.themeIconRot!.Angle == 0 || window.themeIconRot.Angle == 360, $"Moon icon must remain upright (Angle={window.themeIconRot.Angle})");
-            Check.True(window.pathTitleTheme!.Data.ToString().Contains("12.79") || window.pathTitleTheme.Data.ToString().Contains("21"), "Moon geometry must be centered 1:1");
+            Check.Equal(IconKind.Moon, window.pathTitleTheme!.Kind, "the light theme offers the moon");
         }
         finally
         {
@@ -1787,8 +1663,8 @@ static class UiCases
             Check.True(typeof(MainWindow).GetMethod("CenterOnScreen") != null, "CenterOnScreen method must exist");
             Check.True(window.panelOsdDuration != null, "panelOsdDuration must be bound at runtime");
 
-            // Execute PlayOpenFromTrayAnimation with a mock tray location - must not throw
-            window.PlayOpenFromTrayAnimation(new System.Drawing.Point(100, 100));
+            // Opening from the tray must not throw
+            window.PlayOpenFromTrayAnimation();
         }
         finally
         {
@@ -1848,9 +1724,9 @@ static class UiCases
 
             // Verify dynamic resource inheritance across theme changes
             window.SetLightMode(isLight: true);
-            Check.Equal(window.Resources["InputBgBrush"], window.popupAppMenu.Resources["InputBgBrush"]);
+            Check.Equal(window.Resources["FieldBrush"], window.popupAppMenu.Resources["FieldBrush"]);
             window.SetLightMode(isLight: false);
-            Check.Equal(window.Resources["InputBgBrush"], window.popupAppMenu.Resources["InputBgBrush"]);
+            Check.Equal(window.Resources["FieldBrush"], window.popupAppMenu.Resources["FieldBrush"]);
         }
         finally
         {
@@ -2078,7 +1954,7 @@ static class UiCases
             Check.Equal(0.0, inst.Opacity, "HideOsd should reset opacity to 0");
 
             // 3. Tray animation uses DPI-aware transient BitmapCache during motion and clears it on close/rest
-            window.PlayOpenFromTrayAnimation(new System.Drawing.Point(500, 500));
+            window.PlayOpenFromTrayAnimation();
             Check.True(window.contentScrollViewer.CacheMode is System.Windows.Media.BitmapCache, "the content must be drawn once and reused while the window fades in");
             window.Close();
             Check.True(window.contentScrollViewer.CacheMode == null, "the picture must be released on close");
@@ -2279,7 +2155,7 @@ static class UiCases
             Check.True(lightMask.Color.R > 220, "Light mode mute slash mask must be white-tinted");
             osd.ApplyTheme(false);
             var darkMask = (System.Windows.Media.SolidColorBrush)osd.muteSlashBg.Stroke;
-            Check.True(darkMask.Color.R < 30, "Dark mode mute slash mask must be dark-tinted");
+            Check.True(darkMask.Color.R < 40, "Dark mode mute slash mask must be dark-tinted");
         }
         finally
         {
@@ -2358,7 +2234,7 @@ static class UiCases
             Check.Equal("Press keys...", window.tbHotkey.Text);
             Check.Equal(1.0, window.borderHotkey.BorderThickness.Left, "Recording border must keep 1px thickness to avoid layout shift");
             var pulseBrush = window.borderHotkey.BorderBrush as System.Windows.Media.SolidColorBrush;
-            Check.True(pulseBrush != null && pulseBrush.Color.R == pulseBrush.Color.G && pulseBrush.Color.G == pulseBrush.Color.B,
+            Check.True(pulseBrush != null && ThemeCases.IsNeutral(pulseBrush.Color),
                 "Dark mode recording border must pulse monochrome white (not coral-red)");
 
             var esc = new System.Windows.Input.KeyEventArgs(
@@ -2374,14 +2250,14 @@ static class UiCases
 
             // Theme-aware modal scrim, opaque modal card & DangerActionButtonStyle (no local Background override breaking triggers)
             window.SetLightMode(true);
-            var lightScrim = (System.Windows.Media.SolidColorBrush)window.Resources["ModalScrimBrush"];
-            var lightCard = (System.Windows.Media.SolidColorBrush)window.Resources["ModalCardBgBrush"];
+            var lightScrim = (System.Windows.Media.SolidColorBrush)window.Resources["ScrimBrush"];
+            var lightCard = (System.Windows.Media.SolidColorBrush)window.Resources["CardBrush"];
             Check.Equal((byte)255, lightCard.Color.A, "Light mode modal card must be 100% opaque to prevent background bleed-through");
             window.SetLightMode(false);
-            var darkScrim = (System.Windows.Media.SolidColorBrush)window.Resources["ModalScrimBrush"];
-            var darkCard = (System.Windows.Media.SolidColorBrush)window.Resources["ModalCardBgBrush"];
+            var darkScrim = (System.Windows.Media.SolidColorBrush)window.Resources["ScrimBrush"];
+            var darkCard = (System.Windows.Media.SolidColorBrush)window.Resources["CardBrush"];
             Check.Equal((byte)255, darkCard.Color.A, "Dark mode modal card must be 100% opaque to prevent background bleed-through");
-            Check.True(lightScrim.Color != darkScrim.Color, "ModalScrimBrush must adapt between Light and Dark mode");
+            Check.True(lightScrim.Color != darkScrim.Color, "ScrimBrush must adapt between Light and Dark mode");
 
             window.BtnOsdPosBottom_Click(window.btnOsdPosBottom!, new System.Windows.RoutedEventArgs());
             window.BtnResetSettings_Click(window.btnModalConfirm!, new System.Windows.RoutedEventArgs());
@@ -2964,24 +2840,7 @@ static class UiCases
         Check.Equal(3, shadowCacheCount,
             "All 3 sibling shadow layers in MainWindow.xaml must carry persistent GPU BitmapCache");
 
-        // 4. Frozen shared muted brushes on MainWindow
-        using var audio = TestAudio.WithoutMicrophone();
-        var window = new MainWindow(audio);
-        try
-        {
-            window.SetLightMode(false);
-            var mutedLens = window.Resources["HeroLensMutedBrush"] as System.Windows.Media.Brush;
-            var mutedGlow = window.Resources["HeroGlowMutedBrush"] as System.Windows.Media.Brush;
-            Check.True(mutedLens != null && mutedLens.IsFrozen, "HeroLensMutedBrush must be shared and frozen");
-            Check.True(mutedGlow != null && mutedGlow.IsFrozen, "HeroGlowMutedBrush must be shared and frozen");
-            Check.True(window.dotGlowHalo != null, "dotGlowHalo vector halo must be bound without DropShadowEffect");
-        }
-        finally
-        {
-            window.Close();
-        }
-
-        // 5. OSD pure center-origin smooth decelerate (zero vertical Y popup offset across entrance, pulse, and exit)
+        // 4. OSD pure center-origin smooth decelerate (zero vertical Y popup offset across entrance, pulse, and exit)
         try
         {
             OsdWindow.HideOsd();

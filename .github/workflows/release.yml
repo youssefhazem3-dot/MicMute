@@ -22,10 +22,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup .NET 8 SDK
+      - name: Setup .NET 10 SDK
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 10.0.x
 
       - name: Determine Release Tag & Stamp Assembly Version
         id: meta
@@ -62,7 +62,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path release-out -Force | Out-Null
 
-          # 1. Lightweight build (~1.4 MB single-file, requires .NET 8 Desktop Runtime x64)
+          # 1. Lightweight build (~1.4 MB single-file, requires .NET 10 Desktop Runtime x64)
           dotnet publish src/MicMute/MicMute.csproj -c Release -r win-x64 `
             --self-contained false `
             -p:PublishSingleFile=true `
@@ -74,9 +74,20 @@ jobs:
             --self-contained true `
             -p:PublishSingleFile=true `
             -p:IncludeNativeLibrariesForSelfExtract=true `
-            -p:EnableCompressionInSingleFile=true `
             -p:DebugType=None -p:DebugSymbols=false `
             -o stage-standalone
+
+      - name: Check That Both Files Start
+        shell: pwsh
+        run: |
+          # The tests do not run the published files themselves, so a bad package would go unnoticed.
+          foreach ($file in 'stage-light/MicMute.exe', 'stage-standalone/MicMute.exe') {
+            $app = Start-Process -FilePath (Resolve-Path $file) -ArgumentList '--minimized' -PassThru
+            if ($app.WaitForExit(10000)) { throw "$file closed right after starting (exit code $($app.ExitCode))." }
+            Stop-Process -Id $app.Id -Force
+            $app.WaitForExit()
+            Write-Host "$file starts and keeps running."
+          }
 
       - name: Check SignPath Configuration
         id: signpath_check
@@ -183,7 +194,7 @@ jobs:
 
             | Package | Best For | Requirements |
             | :--- | :--- | :--- |
-            | **`MicMute-win-x64.zip`** *(Lightweight, ~0.6 MB)* | Fastest download & smallest footprint (~1.35 MB `.exe`) | [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) |
+            | **`MicMute-win-x64.zip`** *(Lightweight, ~0.6 MB)* | Fastest download & smallest footprint (~1.35 MB `.exe`) | [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) |
             | **`MicMute-win-x64-standalone.zip`** *(Standalone)* | Plug-and-play on any Windows PC | None (self-contained) |
 
             Verify downloads with `SHA256SUMS.txt`.

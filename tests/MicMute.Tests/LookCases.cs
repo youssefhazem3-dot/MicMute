@@ -212,7 +212,7 @@ internal static class LookCases
                 window.tbStatusText!.Text = "MICROPHONE MUTED";
                 WindowFade.Present(window);
                 var box = (Border)window.tbHeroHotkey!.Parent;
-                Check.Equal(window.tbHeroHotkey.DesiredSize.Width + box.Padding.Left + box.Padding.Right + 2, box.ActualWidth, $"{key}: the key must fit its text");
+                Check.Equal(window.tbHeroHotkey.DesiredSize.Width + box.Padding.Left + box.Padding.Right + box.BorderThickness.Left + box.BorderThickness.Right, box.ActualWidth, $"{key}: the key must fit its text");
                 Check.True(((FrameworkElement)window.tbStatusText.Parent).ActualWidth >= window.tbStatusText.DesiredSize.Width + 13, "the status must not be cut off");
                 window.Hide();
             }

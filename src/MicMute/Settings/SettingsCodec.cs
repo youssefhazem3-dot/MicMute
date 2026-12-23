@@ -22,10 +22,6 @@ public static class SettingsCodec
         CommentHandling = JsonCommentHandling.Skip
     };
 
-    private static readonly Regex LegacyNamedDuration = new(
-        "(\\\"OsdDuration\\\"\\s*:\\s*)(NaN|Infinity|-Infinity)(?=\\s*[,}])",
-        RegexOptions.CultureInvariant);
-
     public static string Serialize(AppSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
@@ -50,7 +46,10 @@ public static class SettingsCodec
 
         try
         {
-            using JsonDocument document = JsonDocument.Parse(LegacyNamedDuration.Replace(json, "$1\"$2\""), DocumentOptions);
+            // Very old versions could write a duration that is not valid JSON.
+            if (json.Contains("NaN", StringComparison.Ordinal) || json.Contains("Infinity", StringComparison.Ordinal))
+                json = Regex.Replace(json, "(\"OsdDuration\"\\s*:\\s*)(NaN|Infinity|-Infinity)(?=\\s*[,}])", "$1\"$2\"", RegexOptions.CultureInvariant);
+            using JsonDocument document = JsonDocument.Parse(json, DocumentOptions);
             if (document.RootElement.ValueKind != JsonValueKind.Object) return false;
 
             JsonElement root = document.RootElement;

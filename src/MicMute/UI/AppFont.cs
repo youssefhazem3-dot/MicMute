@@ -3,7 +3,6 @@ using System.Drawing.Text;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Windows;
 using System.Windows.Media;
 
 namespace MicMute;

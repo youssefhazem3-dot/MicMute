@@ -3,163 +3,77 @@ using System.Windows.Input;
 
 namespace MicMute;
 
-internal enum HotkeySource { Hook, RawInput }
+internal enum HotkeyChange { None, Pressed, Released }
 
-/// <summary>One press/release state shared by native events and physical polling.</summary>
+/// <summary>
+/// Turns reports about a key into one press and one release of the shortcut, however long the key is held and
+/// however often it repeats. Belongs to the input thread.
+/// </summary>
 internal sealed class HotkeyState
 {
-    // An "up" sample this soon after a native press may simply be older than the press.
-    private const int StaleSampleMs = 40;
-    // Longer than the slowest keyboard repeat delay (1 s). See _rawConfirmed.
+    // Longer than the slowest keyboard repeat delay (1 s). See _confirmed.
     private const int UnconfirmedHoldMs = 1200;
 
-    private readonly object _sync = new();
     private int _vk;
     private ModifierKeys _modifiers;
     private bool _held;
-    private bool _pollConfirmedDown;
-    private bool _pollNeedsRelease;
-    // False while only the keyboard hook reported the press. Another program (a remapper, for example)
-    // may then be swallowing the key, so Windows never shows it as down. Dropping the hold early would
-    // turn the key's auto-repeat into a second activation.
-    private bool _rawConfirmed;
-    private bool _activeHold;
-    private bool _releasedPending;
-    private uint _lastEventTime;
-    private HotkeySource? _lastSource;
+    private bool _activated; // false when the key went down with the wrong modifiers
+    // Whether Windows' own key state has shown the key as down. While another program holds the key back it does
+    // not, and then "up" there says nothing about the key.
+    private bool _confirmed;
+    private uint _lastDown;
 
-    public void Register(int vk, ModifierKeys modifiers, bool isCurrentlyDown, uint timestamp)
+    /// <summary>True from the press until the release.</summary>
+    public bool IsHeld => _held;
+
+    /// <summary>A key that is already down has to be released before it counts. Vk 0 means no shortcut.</summary>
+    /// <returns>Released when the previous shortcut was still being held.</returns>
+    public HotkeyChange Bind(int vk, ModifierKeys modifiers, bool isDown, uint time)
     {
-        lock (_sync)
-        {
-            _vk = vk;
-            _modifiers = modifiers;
-            _held = isCurrentlyDown;
-            _pollConfirmedDown = isCurrentlyDown;
-            _pollNeedsRelease = isCurrentlyDown;
-            _rawConfirmed = false;
-            _activeHold = false;
-            _releasedPending = false;
-            _lastEventTime = timestamp;
-            _lastSource = null;
-        }
+        HotkeyChange change = Release();
+        _vk = vk;
+        _modifiers = modifiers;
+        _held = _confirmed = vk != 0 && isDown;
+        _lastDown = time;
+        return change;
     }
 
-    public void Unregister()
+    /// <summary>A keyboard event, or the regular look at a mouse button.</summary>
+    public HotkeyChange Report(int vk, bool isDown, ModifierKeys modifiers, uint time)
     {
-        lock (_sync)
-        {
-            _vk = 0;
-            _held = _pollConfirmedDown = _pollNeedsRelease = false;
-            _activeHold = false;
-            _releasedPending = false;
-        }
+        if (_vk == 0 || vk != _vk) return HotkeyChange.None;
+        if (!isDown) return Release();
+        _lastDown = time;
+        if (_held) return HotkeyChange.None;
+        _held = true;
+        _confirmed = false;
+        // A press with the wrong modifiers uses up this hold: letting go of Ctrl while V stays down must not
+        // turn Ctrl+V into a plain V.
+        if (!ModifiersMatch(modifiers)) return HotkeyChange.None;
+        _activated = true;
+        return HotkeyChange.Pressed;
     }
 
-    /// <summary>True from the press until the release; the poller only needs to run meanwhile.</summary>
-    public bool IsHeld
+    /// <summary>
+    /// Compares a held key with Windows' own key state, in case its release was never reported, for example
+    /// because an administrator window took over the keyboard.
+    /// </summary>
+    public HotkeyChange Verify(bool isDown, uint time)
     {
-        get { lock (_sync) return _held; }
+        if (!_held) return HotkeyChange.None;
+        if (isDown)
+        {
+            _confirmed = true;
+            return HotkeyChange.None;
+        }
+        return _confirmed || unchecked((int)(time - _lastDown)) >= UnconfirmedHoldMs ? Release() : HotkeyChange.None;
     }
 
-    public bool ConsumeRelease()
+    private HotkeyChange Release()
     {
-        lock (_sync)
-        {
-            if (!_releasedPending) return false;
-            _releasedPending = false;
-            return true;
-        }
-    }
-
-    public bool Observe(HotkeySource source, int vk, bool isDown, ModifierKeys modifiers, uint timestamp)
-    {
-        lock (_sync)
-        {
-            if (_vk == 0 || vk != _vk) return false;
-            if (isDown && _held && source == HotkeySource.RawInput) _rawConfirmed = true;
-            int elapsed = unchecked((int)(timestamp - _lastEventTime));
-            // Native timestamps share the Windows tick clock. Ignore old packets, including
-            // duplicates that arrive after another engine has already observed the release.
-            // At the clock's millisecond resolution only the same source proves edge order.
-            if (elapsed < 0 || (elapsed == 0 && _lastSource != source)) return false;
-            _lastEventTime = timestamp;
-            _lastSource = source;
-            if (!isDown)
-            {
-                _held = false;
-                _pollConfirmedDown = false;
-                _pollNeedsRelease = true;
-                if (_activeHold)
-                {
-                    _activeHold = false;
-                    _releasedPending = true;
-                }
-                return false;
-            }
-            if (_held) return false;
-            _held = true;
-            _rawConfirmed = source == HotkeySource.RawInput;
-            _pollConfirmedDown = false;
-            // A mismatching first down consumes this hold too. Releasing a modifier while
-            // V remains down must never turn Ctrl+V into a plain-V activation.
-            if (ModifiersMatch(modifiers))
-            {
-                _activeHold = true;
-                _releasedPending = false;
-                return true;
-            }
-            return false;
-        }
-    }
-
-    public bool Poll(int vk, bool isDown, ModifierKeys modifiers, uint timestamp)
-    {
-        lock (_sync)
-        {
-            if (_vk == 0 || vk != _vk || unchecked((int)(timestamp - _lastEventTime)) < 0) return false;
-            int timeSinceEvent = unchecked((int)(timestamp - _lastEventTime));
-            if (!isDown)
-            {
-                _pollNeedsRelease = false;
-                // WH_KEYBOARD_LL is called before the asynchronous state changes. Its
-                // initial stale-up snapshot cannot release a native-owned press.
-                // But once the key is confirmed down OR sufficient time has elapsed
-                // (past any initial stale snapshot), an up sample must clear the hold.
-                if (_held && (_pollConfirmedDown || timeSinceEvent >= (_rawConfirmed ? StaleSampleMs : UnconfirmedHoldMs)))
-                {
-                    _held = false;
-                    _lastEventTime = timestamp;
-                    _lastSource = null;
-                    if (_activeHold)
-                    {
-                        _activeHold = false;
-                        _releasedPending = true;
-                    }
-                }
-                _pollConfirmedDown = false;
-                return false;
-            }
-            if (_held)
-            {
-                _pollConfirmedDown = true;
-                return false;
-            }
-            // The opposite race exists after a native keyup: wait for an actual up sample
-            // before accepting another poll-only press. Native presses still work immediately.
-            if (_pollNeedsRelease && timeSinceEvent < StaleSampleMs) return false;
-            _pollNeedsRelease = false;
-            _held = _pollConfirmedDown = true;
-            _lastEventTime = timestamp;
-            _lastSource = null;
-            if (ModifiersMatch(modifiers))
-            {
-                _activeHold = true;
-                _releasedPending = false;
-                return true;
-            }
-            return false;
-        }
+        bool activated = _activated;
+        _held = _activated = _confirmed = false;
+        return activated ? HotkeyChange.Released : HotkeyChange.None;
     }
 
     private bool ModifiersMatch(ModifierKeys actual)
@@ -184,7 +98,7 @@ internal sealed class HotkeyState
     };
 }
 
-/// <summary>Tracks modifiers in each ordered native stream, including both sides.</summary>
+/// <summary>Tracks modifiers in the order the keys were pressed, including both sides.</summary>
 internal sealed class HotkeyModifiers
 {
     private static readonly int[] ModifierVirtualKeys = { 0x10, 0x11, 0x12, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C };
@@ -202,6 +116,7 @@ internal sealed class HotkeyModifiers
         if (vk >= 0 && vk < _keys.Length) _keys[vk] = down;
     }
 
+    /// <summary>Forgets modifiers whose release was never reported.</summary>
     public void Synchronize(Func<int, bool> isDown)
     {
         foreach (int vk in ModifierVirtualKeys)

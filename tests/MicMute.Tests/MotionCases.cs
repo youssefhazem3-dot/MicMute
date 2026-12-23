@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -24,7 +26,7 @@ internal static class MotionCases
                 catch (Exception) when (attempt < 3) { Pump(200); }
             }
         });
-        test("motion 1: the frame rate is an even fraction of the screen's, up to 120", FrameRate);
+        test("motion 1: animations follow the screen, without a frame rate of their own", NoFrameRateCap);
         test("motion 2: windows fade and settle without being resized", WindowsAreNotResized);
         test("motion 3: with Windows' animation effects off, everything changes at once", RespectsWindowsSetting);
         test("motion 4: muting and unmuting both animate the button", MuteButtonAnimatesBothWays);
@@ -32,6 +34,7 @@ internal static class MotionCases
         test("motion 6: reopening Settings while it closes continues from there", ReopeningContinues);
         test("motion 6: reopening the menu and un-minimizing continue too", MenuAndWindowTurnAround);
         test("motion 7: there are exactly three timings", ThreeTimings);
+        test("motion: a theme change starts from exactly the picture on screen", ThemeChangeDoesNotJump);
         test("motion: an interrupted animation never runs its follow-up and leaves no clock behind", InterruptionIsSafe);
         test("motion: closing to the tray fades out and the window comes back intact", ClosingToTray);
     }
@@ -80,10 +83,14 @@ internal static class MotionCases
         return samples;
     }
 
-    private static void FrameRate()
+    private static void NoFrameRateCap()
     {
-        foreach ((int screen, int expected) in new[] { (60, 60), (75, 75), (100, 100), (120, 120), (144, 72), (165, 82), (180, 90), (240, 120), (360, 120), (0, 60), (1, 60) })
-            Check.Equal(expected, UiMotion.ChooseFrameRate(screen), $"{screen} Hz");
+        using var file = System.IO.File.OpenRead(typeof(App).Assembly.Location);
+        using var image = new PEReader(file);
+        MetadataReader code = image.GetMetadataReader();
+        var used = code.MemberReferences.Select(m => code.GetString(code.GetMemberReference(m).Name)).ToList();
+        Check.True(used.Contains("BeginAnimation"), "the list of used members must be readable");
+        Check.True(!used.Any(name => name.Contains("DesiredFrameRate")), "a frame rate cap makes animations stutter (see UiMotion)");
     }
 
     private static void WindowsAreNotResized()
@@ -168,7 +175,7 @@ internal static class MotionCases
             Pump(300);
             var button = window.btnStateToggle;
             var lens = Part<Border>(button, "mutedLens");
-            var icon = Part<Path>(button, "mutedIcon");
+            var icon = Part<AppIcon>(button, "mutedIcon");
             var slash = Part<Line>(button, "slash");
             var ring = Part<Ellipse>(button, "heroRippleRing");
             double hidden = slash.StrokeDashOffset;
@@ -197,7 +204,7 @@ internal static class MotionCases
 
     private static void PopupChangesSmoothly()
     {
-        Color red = Color.FromRgb(0xF8, 0x71, 0x71);
+        Color red = Theme.Dark.RedText, live = Theme.Dark.Text;
         var context = System.Threading.SynchronizationContext.Current;
         System.Threading.SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext()); // as in the app
         try
@@ -215,9 +222,9 @@ internal static class MotionCases
             Check.Equal("ACTIVE", popup.tbStatus.Text);
             Color Border() => ((SolidColorBrush)popup.borderPanel.BorderBrush).Color;
             PumpUntil(() => popup.muteSlash.StrokeDashOffset > 0.5 && popup.pathMuted.Opacity > 0.01, "the slash must retract while the icon fades");
-            Check.True(Border() != red && Border() != Colors.White, "the color must be on its way");
+            Check.True(Border() != red && Border() != live, "the color must be on its way");
             Check.Equal(1.0, popup.panelHost.Opacity, "the popup itself must not blink");
-            PumpUntil(() => Border() == Colors.White && popup.pathMuted.Opacity == 0.0, "it must arrive");
+            PumpUntil(() => Border() == live && popup.pathMuted.Opacity == 0.0, "it must arrive");
             PumpUntil(() => !popup.IsVisible, "and it still goes away on its own");
         }
         finally
@@ -274,6 +281,42 @@ internal static class MotionCases
         }
         finally { window.Close(); }
     }
+
+    private static void ThemeChangeDoesNotJump()
+    {
+        using var audio = TestAudio.WithoutMicrophone();
+        var window = new MainWindow(audio);
+        try
+        {
+            window.Show();
+            window.OpenSettingsWindow();
+            Pump(400);
+            var settings = window.SettingsPopupWindow;
+            byte[] mainBefore = Picture(window.rootBorder!), settingsBefore = Picture(settings.settingsRootBorder!);
+            window.SetLightMode(true);
+            // Only the see-through line around the window, about 0.5%, may differ.
+            Check.True(Changed(mainBefore, Picture(window.rootBorder!)) < 0.01, "the main window must not jump");
+            Check.True(Changed(settingsBefore, Picture(settings.settingsRootBorder!)) < 0.01, "the Settings window must not jump");
+            Pump(500);
+            Check.True(Changed(mainBefore, Picture(window.rootBorder!)) > 0.5, "and then the new colors must be there");
+            Check.True(window.themeTransitionOverlay!.Fill == null && settings.settingsThemeOverlay!.Fill == null, "the pictures must be freed");
+        }
+        finally { window.Close(); }
+    }
+
+    private static byte[] Picture(FrameworkElement element)
+    {
+        int width = (int)Math.Ceiling(element.ActualWidth), height = (int)Math.Ceiling(element.ActualHeight);
+        var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(element);
+        var pixels = new byte[width * height * 4];
+        bitmap.CopyPixels(pixels, width * 4, 0);
+        return pixels;
+    }
+
+    /// <summary>The share of color values that are clearly different.</summary>
+    private static double Changed(byte[] before, byte[] after) =>
+        before.Length == after.Length ? before.Zip(after).Count(p => Math.Abs(p.First - p.Second) > 12) / (double)before.Length : 1.0;
 
     private static void ThreeTimings()
     {

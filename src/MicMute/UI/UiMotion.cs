@@ -12,6 +12,10 @@ namespace MicMute;
 /// from wherever the element currently is, respect the Windows "Animation effects" setting and leave no
 /// clock running when they are done.
 /// </summary>
+/// <remarks>
+/// Never set Timeline.DesiredFrameRate to save work. WPF paces a capped animation with a coarse timer instead of
+/// the screen: on a 180 Hz screen a cap of 90 fps gave frames 6, 11 and 30 ms apart, where no cap gives an even 5.5.
+/// </remarks>
 internal static class UiMotion
 {
     /// <summary>Direct feedback under the pointer, and anything that is leaving.</summary>
@@ -27,24 +31,11 @@ internal static class UiMotion
     /// <summary>For everything that leaves.</summary>
     internal static readonly IEasingFunction Accelerate = CreateFrozen(new CubicEase { EasingMode = EasingMode.EaseIn });
 
-    private const int MaximumFrameRate = 120;
-
     /// <summary>Lets tests simulate the Windows setting; null follows Windows.</summary>
     internal static bool? EnabledForTesting { get; set; }
 
     /// <summary>Settings > Accessibility > Visual effects > Animation effects. Read live, so no restart is needed.</summary>
     internal static bool Enabled => EnabledForTesting ?? SystemParameters.ClientAreaAnimation;
-
-    /// <summary>
-    /// The highest rate up to 120 fps that shows every frame for the same number of screen refreshes. A 180 Hz
-    /// screen gets 90 fps, for example: half the work, and still perfectly even.
-    /// </summary>
-    internal static int ChooseFrameRate(int refreshRate)
-    {
-        if (refreshRate < 50) return 60; // unknown, or a virtual display
-        int refreshesPerFrame = (refreshRate + MaximumFrameRate - 1) / MaximumFrameRate;
-        return (int)Math.Round(refreshRate / (double)refreshesPerFrame);
-    }
 
     // The newest animation per property. An interrupted animation still reports completion later; it must not
     // run its follow-up then.

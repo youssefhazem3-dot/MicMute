@@ -13,7 +13,7 @@ if(!$SkipTests){
 $stamp=Get-Date -Format 'yyyyMMdd-HHmmss-fff'
 $stage=Join-Path $projectRoot ".artifacts/publish-$stamp"
 $arguments=@('publish',(Join-Path $projectRoot 'src/MicMute/MicMute.csproj'),'-c','Release','-r','win-x64','--self-contained',$(if($SelfContained){'true'}else{'false'}),'-p:PublishSingleFile=true','-o',$stage,'-p:DebugType=None','-p:DebugSymbols=false')
-if($SelfContained){$arguments+=@('-p:IncludeNativeLibrariesForSelfExtract=true','-p:EnableCompressionInSingleFile=true')}
+if($SelfContained){$arguments+='-p:IncludeNativeLibrariesForSelfExtract=true'}
 if($NoRestore){$arguments+='--no-restore'}
 & $DotnetPath @arguments
 if($LASTEXITCODE -ne 0){throw 'Publish failed; package was not updated.'}

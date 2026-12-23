@@ -15,6 +15,7 @@ internal static class Program
             System.IO.File.WriteAllText(args[1], string.Join("|", args.Skip(2)) + Environment.NewLine + "elevated=" + AdminManager.IsRunningAsAdmin());
             return 0;
         }
+        if (args.Length == 2 && args[0] == "--write-icon") { System.IO.File.WriteAllBytes(args[1], AppIconFile.Create()); return 0; }
         UiMotion.EnabledForTesting = true; // build servers usually have Windows' animations switched off
         string area = args.FirstOrDefault() ?? "all";
         int passed = 0, failed = 0;

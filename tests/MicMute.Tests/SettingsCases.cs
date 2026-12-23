@@ -28,6 +28,7 @@ public static class SettingsCases
         test("sound volume serializes, deserializes, and normalizes within bounds", SoundVolumeSettingsCodecSerializationAndClamping);
         test("power mode settings serialize, deserialize, and normalize within bounds", PowerModeSettingsSerializeDeserializeAndNormalize);
         test("OSD position serializes, deserializes, and normalizes to valid anchors", OsdPositionSettingsSerializeDeserializeAndNormalize);
+        test("input: a key press never waits for settings that are being saved", ReadingNeverWaits);
         test("fix 6: a briefly locked settings file is waited for", LockedFileIsWaitedFor);
         test("fix 6: a file that stays locked is never overwritten by defaults", LockedFileIsPreserved);
         test("fix 6: a damaged settings file is restored from the previous version", DamagedFileIsRestored);
@@ -39,6 +40,19 @@ public static class SettingsCases
     }
 
     private static AppSettings Mine => new() { SelectedDeviceId = "my-mic", Hotkey = Key.Insert, StartupMuteMode = 1 };
+
+    private static void ReadingNeverWaits()
+    {
+        using var scope = new SettingsScope();
+        scope.Store.Save(Mine);
+        object busy = typeof(SettingsStore).GetField("_sync", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(scope.Store)!;
+        lock (busy) // as while a slow disk is writing
+        {
+            var reading = System.Threading.Tasks.Task.Run(() => scope.Store.Load());
+            Check.True(reading.Wait(2000), "reading must not wait for the save");
+            Check.Equal(Mine, reading.Result);
+        }
+    }
 
     private static void LockedFileIsWaitedFor()
     {
