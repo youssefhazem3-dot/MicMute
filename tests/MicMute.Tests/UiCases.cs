@@ -38,7 +38,6 @@ static class UiCases
         test(nameof(ClampsWindowBoundsWithinWorkArea), ClampsWindowBoundsWithinWorkArea);
         test(nameof(NarrowWorkAreaResizesWindowAndAllowsHorizontalAccess), NarrowWorkAreaResizesWindowAndAllowsHorizontalAccess);
         test(nameof(MainWindowAppliesAdaptiveConstraintsAndScrollsOnSmallWorkArea), MainWindowAppliesAdaptiveConstraintsAndScrollsOnSmallWorkArea);
-        test(nameof(TrayContextMenuHasCompactDimensionsAndRoundedConfiguration), TrayContextMenuHasCompactDimensionsAndRoundedConfiguration);
         test(nameof(MutedIndicatorUsesCommonlyUsedRedAndEliminatesBloodTones), MutedIndicatorUsesCommonlyUsedRedAndEliminatesBloodTones);
         test(nameof(MainWindowCornersHaveNoClippedDropShadowArtifacts), MainWindowCornersHaveNoClippedDropShadowArtifacts);
         test(nameof(SettingsLocationOptionsArePlacedUnderHeaderInEvenRow), SettingsLocationOptionsArePlacedUnderHeaderInEvenRow);
@@ -586,105 +585,6 @@ static class UiCases
             }
         }
         finally { window.Close(); }
-    }
-
-    private static void TrayContextMenuHasCompactDimensionsAndRoundedConfiguration()
-    {
-        using var menu = new App.LiquidGlassContextMenu();
-        menu.Renderer = new App.LiquidGlassMenuRenderer();
-        menu.Font = AppFont.CreateTrayFont(AppFont.Normal);
-
-        var item1 = new System.Windows.Forms.ToolStripMenuItem("Toggle Mute") { AutoSize = false, Size = new System.Drawing.Size(184, 29), Margin = new System.Windows.Forms.Padding(0, 1, 0, 1), Padding = new System.Windows.Forms.Padding(0) };
-        var item2 = new System.Windows.Forms.ToolStripMenuItem("Open App") { AutoSize = false, Size = new System.Drawing.Size(184, 29), Margin = new System.Windows.Forms.Padding(0, 1, 0, 1), Padding = new System.Windows.Forms.Padding(0) };
-        var item3 = new System.Windows.Forms.ToolStripMenuItem("Quit") { AutoSize = false, Size = new System.Drawing.Size(184, 29), Margin = new System.Windows.Forms.Padding(0, 7, 0, 1), Padding = new System.Windows.Forms.Padding(0) };
-
-        menu.Items.Add(item1);
-        menu.Items.Add(item2);
-        menu.Items.Add(item3);
-
-        Check.True(!menu.ShowImageMargin, "ShowImageMargin must be false");
-        Check.True(!menu.ShowCheckMargin, "ShowCheckMargin must be false");
-        Check.True(menu.Renderer is App.LiquidGlassMenuRenderer, "Renderer must be LiquidGlassMenuRenderer");
-        Check.Equal(3, menu.Items.Count);
-        Check.Equal("Toggle Mute", menu.Items[0].Text);
-        Check.Equal("Open App", menu.Items[1].Text);
-        Check.Equal("Quit", menu.Items[2].Text);
-        var preferredSize = menu.GetPreferredSize(System.Drawing.Size.Empty);
-        
-        Check.True(preferredSize.Width >= 180 && preferredSize.Width <= 204, $"Menu preferred width {preferredSize.Width} must be a clean 192px wide rectangle");
-        Check.True(preferredSize.Height >= 85 && preferredSize.Height <= 115, $"Menu preferred height {preferredSize.Height} must be comfortably sized");
-
-        // Validate that OnRenderMenuItemBackground and OnRenderItemText render cleanly for all items
-        using var bmp = new System.Drawing.Bitmap(192, 29);
-        using var g = System.Drawing.Graphics.FromImage(bmp);
-        var renderArgs = new System.Windows.Forms.ToolStripItemRenderEventArgs(g, item2);
-        item2.Select();
-        var renderMethod = typeof(App.LiquidGlassMenuRenderer).GetMethod("OnRenderMenuItemBackground", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        Check.True(renderMethod != null, "OnRenderMenuItemBackground must exist on LiquidGlassMenuRenderer");
-        renderMethod!.Invoke(menu.Renderer, new object[] { renderArgs });
-
-        var textRenderMethod = typeof(App.LiquidGlassMenuRenderer).GetMethod("OnRenderItemText", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        Check.True(textRenderMethod != null, "OnRenderItemText must exist on LiquidGlassMenuRenderer");
-        var rect = new System.Drawing.Rectangle(0, 0, 184, 29);
-        var flags = System.Windows.Forms.TextFormatFlags.Left | System.Windows.Forms.TextFormatFlags.VerticalCenter;
-
-        // Validate menu rendering in both dark and light modes without leaving scratch artifacts or dirty settings
-        var originalSettings = SettingsManager.Load();
-        try
-        {
-            foreach (bool light in new[] { false, true })
-            {
-                var settings = SettingsManager.Load();
-                SettingsManager.Save(settings with { LightMode = light });
-
-                using var fullBmp = new System.Drawing.Bitmap(196, 112);
-                using var fullG = System.Drawing.Graphics.FromImage(fullBmp);
-                
-                // Background & Border
-                var bgMethod = typeof(App.LiquidGlassMenuRenderer).GetMethod("OnRenderToolStripBackground", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-                bgMethod?.Invoke(menu.Renderer, new object[] { new System.Windows.Forms.ToolStripRenderEventArgs(fullG, menu) });
-                var borderMethod = typeof(App.LiquidGlassMenuRenderer).GetMethod("OnRenderToolStripBorder", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-                borderMethod?.Invoke(menu.Renderer, new object[] { new System.Windows.Forms.ToolStripRenderEventArgs(fullG, menu) });
-
-                // Item 1 (Hovered / Selected)
-                item1.Select();
-                using var item1Bmp = new System.Drawing.Bitmap(184, 29);
-                using (var item1G = System.Drawing.Graphics.FromImage(item1Bmp))
-                {
-                    renderMethod!.Invoke(menu.Renderer, new object[] { new System.Windows.Forms.ToolStripItemRenderEventArgs(item1G, item1) });
-                    textRenderMethod!.Invoke(menu.Renderer, new object[] { new System.Windows.Forms.ToolStripItemTextRenderEventArgs(item1G, item1, item1.Text, rect, System.Drawing.Color.White, menu.Font, flags) });
-                }
-                fullG.DrawImage(item1Bmp, 4, 4);
-
-                // Item 2 (Open App)
-                using var item2Bmp = new System.Drawing.Bitmap(184, 29);
-                using (var item2G = System.Drawing.Graphics.FromImage(item2Bmp))
-                {
-                    textRenderMethod!.Invoke(menu.Renderer, new object[] { new System.Windows.Forms.ToolStripItemTextRenderEventArgs(item2G, item2, item2.Text, rect, System.Drawing.Color.White, menu.Font, flags) });
-                }
-                fullG.DrawImage(item2Bmp, 4, 35);
-
-                // Item 3 (Quit)
-                using var item3Bmp = new System.Drawing.Bitmap(184, 29);
-                using (var item3G = System.Drawing.Graphics.FromImage(item3Bmp))
-                {
-                    textRenderMethod!.Invoke(menu.Renderer, new object[] { new System.Windows.Forms.ToolStripItemTextRenderEventArgs(item3G, item3, item3.Text, rect, System.Drawing.Color.White, menu.Font, flags) });
-                }
-                fullG.DrawImage(item3Bmp, 4, 72);
-
-                // Verify item3 has drawn glyphs
-                int item3Pixels = 0;
-                for (int py = 0; py < item3Bmp.Height; py++)
-                    for (int px = 0; px < item3Bmp.Width; px++)
-                        if (item3Bmp.GetPixel(px, py).A > 0) item3Pixels++;
-                Check.True(item3Pixels > 30, "Item 3 (Quit) must render both icon and text pixels");
-            }
-        }
-        finally
-        {
-            SettingsManager.Save(originalSettings);
-            SettingsManager.Flush();
-        }
     }
 
     private static void MutedIndicatorUsesCommonlyUsedRedAndEliminatesBloodTones()
@@ -2110,81 +2010,7 @@ static class UiCases
         Check.True(topRect.Top < centerRect.Top && centerRect.Top < bottomRect.Top,
             $"OSD vertical anchors must be ordered Top ({topRect.Top}) < Center ({centerRect.Top}) < Bottom ({bottomRect.Top})");
 
-        // 2. 192px Tray menu renders dynamic labels ("Unmute Mic"), hotkey hint ("Insert"), and Quit danger hover
-        using (var trayMenu = new App.LiquidGlassContextMenu())
-        using (var muteBmp = new System.Drawing.Bitmap(192, 29))
-        using (var quitBmp = new System.Drawing.Bitmap(192, 29))
-        {
-            var renderer = new App.LiquidGlassMenuRenderer(trayMenu);
-            trayMenu.Renderer = renderer;
-            var muteItem = new System.Windows.Forms.ToolStripMenuItem("Unmute Mic")
-            {
-                AutoSize = false,
-                Size = new System.Drawing.Size(192, 29),
-                Tag = "Insert"
-            };
-            var openItem = new System.Windows.Forms.ToolStripMenuItem("Open App")
-            {
-                AutoSize = false,
-                Size = new System.Drawing.Size(192, 29)
-            };
-            var quitItem = new System.Windows.Forms.ToolStripMenuItem("Quit")
-            {
-                AutoSize = false,
-                Size = new System.Drawing.Size(192, 29),
-                Margin = new System.Windows.Forms.Padding(0, 7, 0, 1)
-            };
-            trayMenu.Items.AddRange(new System.Windows.Forms.ToolStripItem[] { muteItem, openItem, quitItem });
-
-            var bgMethod = typeof(App.LiquidGlassMenuRenderer).GetMethod("OnRenderMenuItemBackground",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            var textMethod = typeof(App.LiquidGlassMenuRenderer).GetMethod("OnRenderItemText",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            var rect = new System.Drawing.Rectangle(0, 0, 192, 29);
-            var flags = System.Windows.Forms.TextFormatFlags.Left | System.Windows.Forms.TextFormatFlags.VerticalCenter;
-
-            using (var gMute = System.Drawing.Graphics.FromImage(muteBmp))
-            {
-                gMute.Clear(System.Drawing.Color.FromArgb(18, 18, 20));
-                textMethod!.Invoke(renderer, new object[]
-                {
-                    new System.Windows.Forms.ToolStripItemTextRenderEventArgs(
-                        gMute, muteItem, muteItem.Text, rect, System.Drawing.Color.White, trayMenu.Font, flags)
-                });
-            }
-
-            quitItem.Select();
-            using (var gQuit = System.Drawing.Graphics.FromImage(quitBmp))
-            {
-                gQuit.Clear(System.Drawing.Color.FromArgb(18, 18, 20));
-                bgMethod!.Invoke(renderer, new object[] { new System.Windows.Forms.ToolStripItemRenderEventArgs(gQuit, quitItem) });
-                textMethod!.Invoke(renderer, new object[]
-                {
-                    new System.Windows.Forms.ToolStripItemTextRenderEventArgs(
-                        gQuit, quitItem, quitItem.Text, rect, System.Drawing.Color.White, trayMenu.Font, flags)
-                });
-            }
-
-            int coralMutePixels = 0;
-            int rightHintPixels = 0;
-            int quitHoverPixels = 0;
-            for (int y = 0; y < 29; y++)
-            {
-                for (int x = 0; x < 192; x++)
-                {
-                    var mp = muteBmp.GetPixel(x, y);
-                    if (mp.R > 180 && mp.B < 150) coralMutePixels++;
-                    if (x > 136 && (mp.R > 45 || mp.G > 45 || mp.B > 45)) rightHintPixels++;
-                    var qp = quitBmp.GetPixel(x, y);
-                    if (qp.R > qp.B + 8) quitHoverPixels++;
-                }
-            }
-            Check.True(coralMutePixels > 10, "Unmute Mic tray icon must render coral-red muted mic/slash");
-            Check.True(rightHintPixels > 10, "192px tray menu must render right-aligned shortcut hint with breathing room");
-            Check.True(quitHoverPixels > 50, "Quit tray hover must render coral danger highlight");
-        }
-
-        // 3. OsdWindow stays crisp minimalist (no glossy white glare ellipses) with Light Mode slash mask support
+        // 2. OsdWindow stays crisp minimalist (no glossy white glare ellipses) with Light Mode slash mask support
         var osd = new OsdWindow();
         try
         {

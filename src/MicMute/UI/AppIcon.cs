@@ -22,6 +22,16 @@ public sealed class AppIcon : FrameworkElement
     public static readonly DependencyProperty BrushProperty = DependencyProperty.Register(nameof(Brush), typeof(Brush), typeof(AppIcon),
         new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
 
+    public static readonly DependencyProperty IsSlashedProperty = DependencyProperty.Register(nameof(IsSlashed), typeof(bool), typeof(AppIcon),
+        new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    /// <summary>Crosses the icon out, for a muted microphone.</summary>
+    public bool IsSlashed
+    {
+        get => (bool)GetValue(IsSlashedProperty);
+        set => SetValue(IsSlashedProperty, value);
+    }
+
     public IconKind Kind
     {
         get => (IconKind)GetValue(KindProperty);
@@ -39,13 +49,14 @@ public sealed class AppIcon : FrameworkElement
         double scale = Math.Min(ActualWidth, ActualHeight) / IconShapes.Grid;
         if (scale <= 0 || Brush is not Brush brush) return;
         context.PushTransform(new ScaleTransform(scale, scale));
-        IconShapes.Draw(context, Kind, brush);
+        if (IsSlashed) IconShapes.DrawSlashed(context, Kind, brush);
+        else IconShapes.Draw(context, Kind, brush);
         context.Pop();
     }
 }
 
 /// <summary>
-/// The drawings behind all icons: in the windows, the popup, the tray menu and the tray. They share one grid of
+/// The drawings behind all icons: in the windows, the menus, the popup and the tray. They share one grid of
 /// 24 units, one line width and one microphone.
 /// </summary>
 internal static class IconShapes
@@ -115,6 +126,25 @@ internal static class IconShapes
         context.DrawLine(Line(brush, line), start, end);
     }
 
+    // Everything except a band along the slash: a real gap, which fits any background.
+    private static readonly Geometry AroundSlash = CreateAroundSlash();
+
+    private static Geometry CreateAroundSlash()
+    {
+        Geometry band = new LineGeometry(new Point(3, 3), new Point(21, 21)).GetWidenedPathGeometry(Line(Brushes.Black, LineWidth + 2.6));
+        Geometry rest = Geometry.Combine(new RectangleGeometry(new Rect(0, 0, Grid, Grid)), band, GeometryCombineMode.Exclude, null);
+        rest.Freeze();
+        return rest;
+    }
+
+    public static void DrawSlashed(DrawingContext context, IconKind kind, Brush brush)
+    {
+        context.PushClip(AroundSlash);
+        Draw(context, kind, brush);
+        context.Pop();
+        context.DrawLine(Line(brush, LineWidth), new Point(3, 3), new Point(21, 21));
+    }
+
     /// <summary>The tray icon: a small copy of the mic button, light on a dark taskbar and the other way round.</summary>
     public static System.Drawing.Bitmap RenderTrayIcon(int pixels, bool isMuted, bool lightTaskbar)
     {
@@ -128,17 +158,6 @@ internal static class IconShapes
             DrawMicrophone(context, glyph, capsule: 8, line: 2.5, foot: false);
             if (isMuted) DrawSlash(context, glyph, disc, line: 2.8, gap: 3.4);
             context.Pop();
-        });
-    }
-
-    /// <summary>An icon for the tray menu, which is drawn by Windows Forms.</summary>
-    public static System.Drawing.Bitmap RenderMenuIcon(int pixels, IconKind kind, Color color, Color background, bool slashed)
-    {
-        var brush = new SolidColorBrush(color);
-        return Render(pixels, Grid, context =>
-        {
-            Draw(context, kind, brush);
-            if (slashed) DrawSlash(context, brush, new SolidColorBrush(background), LineWidth, gap: 2.6);
         });
     }
 

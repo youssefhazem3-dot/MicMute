@@ -90,9 +90,6 @@ internal sealed class Theme
         ["RedSoftHoverBrush"] = Brush(RedSoftHover)
     };
 
-    /// <summary>The same color for the tray menu, which is drawn by Windows Forms.</summary>
-    internal static System.Drawing.Color ForTray(Color color) => System.Drawing.Color.FromArgb(color.A, color.R, color.G, color.B);
-
     private static SolidColorBrush Brush(Color color)
     {
         var brush = new SolidColorBrush(color);

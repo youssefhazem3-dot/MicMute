@@ -1,8 +1,6 @@
 using System;
-using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -21,269 +19,11 @@ public partial class App : System.Windows.Application
     [DllImport("shell32.dll", SetLastError = true)]
     private static extern int SetCurrentProcessExplicitAppUserModelID([MarshalAs(UnmanagedType.LPWStr)] string AppID);
 
-    internal class LiquidGlassContextMenu : ContextMenuStrip
-    {
-        [DllImport("dwmapi.dll")]
-        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
-
-        private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
-        private const int DWMWCP_ROUND = 2;
-
-        private bool _isLightMode;
-        public bool IsLightMode => _isLightMode;
-
-        public void RefreshTheme()
-        {
-            try { _isLightMode = SettingsManager.Load().LightMode; } catch (Exception ex) { DiagnosticLogger.LogWarning("Failed to load LightMode setting for theme: " + ex.Message); }
-        }
-
-        public LiquidGlassContextMenu()
-        {
-            DoubleBuffered = true;
-            ShowImageMargin = false;
-            ShowCheckMargin = false;
-            CanOverflow = false;
-            Padding = new Padding(0, 4, 0, 4);
-            DropShadowEnabled = true;
-            RefreshTheme();
-        }
-
-        public override System.Drawing.Size GetPreferredSize(System.Drawing.Size proposedSize)
-        {
-            System.Drawing.Size size = base.GetPreferredSize(proposedSize);
-            // Clean 192px rectangle with breathing room for shortcut hints and divider gap above Quit
-            return new System.Drawing.Size(Math.Max(size.Width, 192), Math.Max(size.Height, 104));
-        }
-
-        protected override CreateParams CreateParams
-        {
-            get
-            {
-                CreateParams cp = base.CreateParams;
-                cp.ClassStyle |= 0x00020000; // CS_DROPSHADOW
-                return cp;
-            }
-        }
-
-        protected override void OnOpening(CancelEventArgs e)
-        {
-            RefreshTheme();
-            base.OnOpening(e);
-        }
-
-        protected override void OnHandleCreated(EventArgs e)
-        {
-            base.OnHandleCreated(e);
-            ApplyWindowRounding();
-        }
-
-        protected override void OnVisibleChanged(EventArgs e)
-        {
-            base.OnVisibleChanged(e);
-            if (Visible)
-            {
-                ApplyWindowRounding();
-            }
-        }
-
-        private void ApplyWindowRounding()
-        {
-            if (Handle != IntPtr.Zero)
-            {
-                try
-                {
-                    int preference = DWMWCP_ROUND;
-                    DwmSetWindowAttribute(Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref preference, sizeof(int));
-                }
-                catch { }
-            }
-        }
-    }
-
-    internal class LiquidGlassMenuRenderer : ToolStripProfessionalRenderer
-    {
-        private static Theme GetTheme(ToolStrip? toolStrip) =>
-            Theme.Of((toolStrip as LiquidGlassContextMenu)?.IsLightMode ?? SettingsManager.Load().LightMode);
-
-        public LiquidGlassMenuRenderer(LiquidGlassContextMenu? menu = null)
-            : base(new LiquidGlassColorTable(() => GetTheme(menu)))
-        {
-            RoundedEdges = true;
-        }
-
-        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
-        {
-            if (e.ToolStrip == null) return;
-            Theme theme = GetTheme(e.ToolStrip);
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            e.Graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            e.Graphics.Clear(Theme.ForTray(theme.Card));
-
-            // Clean divider line centered in the margin gap above Quit so hover pills never touch it
-            for (int i = 1; i < e.ToolStrip.Items.Count; i++)
-            {
-                if (string.Equals(e.ToolStrip.Items[i].Text, "Quit", StringComparison.Ordinal))
-                {
-                    ToolStripItem prevItem = e.ToolStrip.Items[i - 1];
-                    ToolStripItem quitItem = e.ToolStrip.Items[i];
-                    if (prevItem.Bounds.Bottom > 0 && quitItem.Bounds.Top > prevItem.Bounds.Bottom)
-                    {
-                        float dividerY = (prevItem.Bounds.Bottom + quitItem.Bounds.Top) / 2f;
-                        using Pen dividerPen = new Pen(Theme.ForTray(theme.Line), 1f);
-                        e.Graphics.DrawLine(dividerPen, 12f, dividerY, Math.Max(12f, e.ToolStrip.Width - 12f), dividerY);
-                    }
-                    break;
-                }
-            }
-        }
-
-        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
-        {
-            if (e.ToolStrip == null) return;
-            using Pen pen = new Pen(Theme.ForTray(GetTheme(e.ToolStrip).Frame), 1f);
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            e.Graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            RectangleF rect = new RectangleF(0.5f, 0.5f, e.ToolStrip.Width - 1f, e.ToolStrip.Height - 1f);
-            using GraphicsPath path = CreateRoundedRectanglePath(rect, 8f);
-            e.Graphics.DrawPath(pen, path);
-        }
-
-        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
-        {
-            if (e.Item == null) return;
-
-            if (e.Item.Selected && e.Item.Enabled)
-            {
-                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                e.Graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                Theme theme = GetTheme(e.ToolStrip);
-                bool isQuit = string.Equals(e.Item.Text, "Quit", StringComparison.Ordinal);
-                Color hoverColor = Theme.ForTray(isQuit ? theme.RedSoft : theme.Hover);
-                using SolidBrush brush = new SolidBrush(hoverColor);
-
-                // Smooth rounded pill across the full width of the item section
-                const float marginX = 4.5f;
-                const float marginY = 1.2f;
-                float width = e.Item.Width - (marginX * 2f);
-                float height = e.Item.Height - (marginY * 2f);
-                if (width > 0 && height > 0)
-                {
-                    RectangleF rect = new RectangleF(marginX, marginY, width, height);
-                    using GraphicsPath path = CreateRoundedRectanglePath(rect, 6f);
-                    e.Graphics.FillPath(brush, path);
-                }
-            }
-        }
-
-        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
-        {
-            if (e.Item == null || string.IsNullOrEmpty(e.Text)) return; // called again, without text, for an unused shortcut column
-            Theme theme = GetTheme(e.ToolStrip);
-            bool isQuit = string.Equals(e.Item.Text, "Quit", StringComparison.Ordinal);
-            bool isQuitHover = isQuit && e.Item.Selected && e.Item.Enabled;
-
-            Color textColor = Theme.ForTray(isQuitHover ? theme.RedText : theme.Text);
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            e.Graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            e.Graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias; // true letter shapes, as in the windows
-
-            Font font = e.TextFont ?? e.Item.Font;
-
-            const int iconSize = 16;
-            bool isMuted = string.Equals(e.Item.Text, "Unmute Mic", StringComparison.Ordinal);
-            IconKind icon = isQuit ? IconKind.Quit : string.Equals(e.Item.Text, "Open App", StringComparison.Ordinal) ? IconKind.Window : IconKind.Microphone;
-            e.Graphics.DrawImageUnscaled(MenuIcon(iconSize, icon, isMuted || isQuitHover ? theme.RedText : theme.Text, theme.Card, slashed: isMuted), 13, (e.Item.Height - iconSize) / 2);
-
-            // Render label and optional right-aligned shortcut hint
-            int leftOnMenu = 38;
-            int rightMargin = 14;
-            string mainText = e.Text ?? string.Empty;
-            float hintReserved = 0;
-
-            if (e.Item.Tag is string hint && !string.IsNullOrEmpty(hint) && !string.Equals(hint, "None", StringComparison.Ordinal))
-            {
-                using Font hintFont = new Font(font.FontFamily, font.Size * 0.9f, font.Style, font.Unit);
-                float mainWidth = MeasureText(e.Graphics, mainText, font);
-                float hintWidth = MeasureText(e.Graphics, hint, hintFont);
-                if (leftOnMenu + mainWidth + 8 + hintWidth <= e.Item.Width - rightMargin)
-                {
-                    hintReserved = hintWidth + 8;
-                    DrawText(e.Graphics, hint, hintFont, Theme.ForTray(theme.SoftText), e.Item.Width - rightMargin - hintWidth, hintWidth + 1, e.Item.Height);
-                }
-            }
-
-            DrawText(e.Graphics, mainText, font, textColor, leftOnMenu, e.Item.Width - leftOnMenu - rightMargin - hintReserved, e.Item.Height);
-        }
-
-        private static readonly StringFormat MenuTextFormat = new StringFormat(StringFormat.GenericTypographic)
-        {
-            FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.MeasureTrailingSpaces,
-            Trimming = StringTrimming.EllipsisCharacter
-        };
-
-        internal static float MeasureText(Graphics g, string text, Font font) => g.MeasureString(text, font, 10_000, MenuTextFormat).Width;
-
-        /// <summary>Draws one line, vertically centered, with the letters standing exactly on a pixel row.</summary>
-        private static void DrawText(Graphics g, string text, Font font, Color color, float x, float width, int itemHeight)
-        {
-            System.Drawing.FontFamily family = font.FontFamily;
-            float unit = font.Size / family.GetEmHeight(font.Style);
-            float ascent = family.GetCellAscent(font.Style) * unit;
-            float height = ascent + family.GetCellDescent(font.Style) * unit;
-            float top = MathF.Round((itemHeight - height) / 2f + ascent) - ascent;
-            using var brush = new SolidBrush(color);
-            g.DrawString(text, font, brush, new RectangleF(x, top, Math.Max(0, width), height + 2), MenuTextFormat);
-        }
-
-        // The menu is drawn again on every mouse movement; there are only a few different icons.
-        private static readonly Dictionary<(IconKind, System.Windows.Media.Color, bool), Bitmap> MenuIcons = new();
-
-        private static Bitmap MenuIcon(int size, IconKind kind, System.Windows.Media.Color color, System.Windows.Media.Color background, bool slashed)
-        {
-            if (!MenuIcons.TryGetValue((kind, color, slashed), out Bitmap? icon))
-                MenuIcons[(kind, color, slashed)] = icon = IconShapes.RenderMenuIcon(size, kind, color, background, slashed);
-            return icon;
-        }
-
-        protected override void OnRenderImageMargin(ToolStripRenderEventArgs e)
-        {
-            // Suppress default image margin
-        }
-
-        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
-        {
-            // Suppress separator
-        }
-    }
-
-    private class LiquidGlassColorTable : ProfessionalColorTable
-    {
-        private readonly Func<Theme> _theme;
-
-        public LiquidGlassColorTable(Func<Theme> theme) => _theme = theme;
-
-        private Color BgWindow => Theme.ForTray(_theme().Card);
-        private Color Border => Theme.ForTray(_theme().Frame);
-
-        public override Color ToolStripDropDownBackground => BgWindow;
-        public override Color MenuBorder => Border;
-        public override Color MenuItemBorder => Color.Transparent;
-        public override Color MenuItemSelected => Color.Transparent;
-        public override Color MenuItemSelectedGradientBegin => Color.Transparent;
-        public override Color MenuItemSelectedGradientEnd => Color.Transparent;
-        public override Color MenuItemPressedGradientBegin => Color.Transparent;
-        public override Color MenuItemPressedGradientEnd => Color.Transparent;
-        public override Color ImageMarginGradientBegin => BgWindow;
-        public override Color ImageMarginGradientEnd => BgWindow;
-        public override Color ImageMarginGradientMiddle => BgWindow;
-    }
-
     private static AppInstanceMutex? _mutex;
     // One instance per signed-in user, so two people sharing a PC can each run MicMute.
     private const string MutexName = "Local\\MicMuteAppMutex_7FA5D9E0-9E11-40EA-B368-C8E649F56A49";
     private NotifyIcon? _notifyIcon;
-    private ToolStripMenuItem? _trayMuteMenuItem;
-    private Font? _trayMenuFont;
+    private TrayMenu? _trayMenu;
     private AudioController? _audioController;
     private MainWindow? _mainWindow;
 
@@ -579,76 +319,29 @@ public partial class App : System.Windows.Application
         };
         _notifyIcon.MouseClick += (_, e) =>
         {
-            if (e.Button == System.Windows.Forms.MouseButtons.Left)
-            {
-                ShowWindow();
-            }
+            if (e.Button == System.Windows.Forms.MouseButtons.Left) ShowWindow();
+            else if (e.Button == System.Windows.Forms.MouseButtons.Right) OpenTrayMenu();
         };
-        LiquidGlassContextMenu contextMenuStrip = new LiquidGlassContextMenu();
-        contextMenuStrip.Renderer = new LiquidGlassMenuRenderer(contextMenuStrip);
-        _trayMenuFont?.Dispose();
-        _trayMenuFont = AppFont.CreateTrayFont(AppFont.Normal * contextMenuStrip.DeviceDpi / 96.0);
-        contextMenuStrip.Font = _trayMenuFont;
-
-        ToolStripMenuItem value = new ToolStripMenuItem("Mute Mic", null, delegate
-        {
-            _audioController?.ToggleMute();
-        })
-        {
-            AutoSize = false,
-            Size = new System.Drawing.Size(192, 29),
-            Margin = new Padding(0, 1, 0, 1),
-            Padding = new Padding(0)
-        };
-        _trayMuteMenuItem = value;
-
-        ToolStripMenuItem value2 = new ToolStripMenuItem("Open App", null, delegate
-        {
-            ShowWindow();
-        })
-        {
-            AutoSize = false,
-            Size = new System.Drawing.Size(192, 29),
-            Margin = new Padding(0, 1, 0, 1),
-            Padding = new Padding(0)
-        };
-
-        ToolStripMenuItem value3 = new ToolStripMenuItem("Quit", null, delegate
-        {
-            ExitApp();
-        })
-        {
-            AutoSize = false,
-            Size = new System.Drawing.Size(192, 29),
-            Margin = new Padding(0, 7, 0, 1),
-            Padding = new Padding(0)
-        };
-
-        contextMenuStrip.Items.Add(value);
-        contextMenuStrip.Items.Add(value2);
-        contextMenuStrip.Items.Add(value3);
-        contextMenuStrip.Opening += delegate
-        {
-            SyncTrayMuteMenuItem(_audioController?.IsMuted ?? false);
-        };
-        _notifyIcon.ContextMenuStrip = contextMenuStrip;
         UpdateTrayIcon(_audioController?.IsMuted ?? false);
     }
 
-    private void SyncTrayMuteMenuItem(bool isMuted)
+    private void OpenTrayMenu()
     {
-        if (_trayMuteMenuItem == null)
-        {
-            return;
-        }
-        _trayMuteMenuItem.Text = isMuted ? "Unmute Mic" : "Mute Mic";
+        if (_mainWindow == null) return;
+        _trayMenu ??= new TrayMenu(_mainWindow.Resources, () => _audioController?.ToggleMute(), ShowWindow, ExitApp);
+        UpdateTrayMenu(_audioController?.IsMuted ?? false);
+        _trayMenu.OpenAtPointer(Theme.Of(SettingsManager.Load().LightMode));
+    }
+
+    private void UpdateTrayMenu(bool isMuted)
+    {
         AppSettings settings = SettingsManager.Load();
-        _trayMuteMenuItem.Tag = UiBehavior.FormatHotkeyText(settings.Hotkey, settings.HotkeyModifiers, compact: true);
+        _trayMenu?.ShowState(isMuted, UiBehavior.FormatHotkeyText(settings.Hotkey, settings.HotkeyModifiers, compact: true));
     }
 
     private void UpdateTrayIcon(bool isMuted)
     {
-        SyncTrayMuteMenuItem(isMuted);
+        UpdateTrayMenu(isMuted);
         if (_notifyIcon == null)
         {
             return;
@@ -736,28 +429,6 @@ public partial class App : System.Windows.Application
         UpdateTrayIcon(_audioController?.IsMuted ?? false);
     }
 
-    private static GraphicsPath CreateRoundedRectanglePath(RectangleF rect, float radius)
-    {
-        GraphicsPath path = new GraphicsPath();
-        float d = radius * 2f;
-        if (d > rect.Width) d = rect.Width;
-        if (d > rect.Height) d = rect.Height;
-        if (d <= 0f)
-        {
-            if (rect.Width > 0f && rect.Height > 0f)
-            {
-                path.AddRectangle(rect);
-            }
-            return path;
-        }
-        path.AddArc(rect.X, rect.Y, d, d, 180f, 90f);
-        path.AddArc(rect.Right - d, rect.Y, d, d, 270f, 90f);
-        path.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0f, 90f);
-        path.AddArc(rect.X, rect.Bottom - d, d, d, 90f, 90f);
-        path.CloseFigure();
-        return path;
-    }
-
     private void AudioController_MuteStateChanged(object? sender, MuteStateChangedEventArgs e)
     {
         DiagnosticLogger.LogAudio($"Event: MuteStateChanged -> {(e.IsMuted ? "MUTED [Chill Red]" : "LIVE [Active]")}");
@@ -810,13 +481,11 @@ public partial class App : System.Windows.Application
             {
                 _notifyIcon.Visible = false;
                 _notifyIcon.Icon = null;
-                _notifyIcon.ContextMenuStrip?.Dispose();
                 _notifyIcon.Dispose();
                 _notifyIcon = null;
             }
-            _trayMuteMenuItem = null;
-            _trayMenuFont?.Dispose();
-            _trayMenuFont = null;
+            _trayMenu?.Close();
+            _trayMenu = null;
         }
         catch (Exception ex) { DiagnosticLogger.LogError("NotifyIcon disposal failed during teardown", ex); }
 

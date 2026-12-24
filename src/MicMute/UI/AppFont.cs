@@ -1,8 +1,5 @@
 using System;
-using System.Drawing.Text;
-using System.IO;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Windows.Media;
 
 namespace MicMute;
@@ -43,35 +40,5 @@ public static class AppFont
     private static void EnsurePackAddresses()
     {
         if (!UriParser.IsKnownScheme("pack")) RuntimeHelpers.RunClassConstructor(typeof(System.Windows.Application).TypeHandle);
-    }
-
-    private static PrivateFontCollection? _trayFonts;
-
-    /// <summary>The same typeface for the tray menu, which is drawn by Windows Forms.</summary>
-    internal static System.Drawing.Font CreateTrayFont(double pixels)
-    {
-        try
-        {
-            _trayFonts ??= LoadTrayFonts();
-            return new System.Drawing.Font(_trayFonts.Families[0], (float)pixels, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Pixel);
-        }
-        catch (Exception ex)
-        {
-            DiagnosticLogger.LogError("Could not load the tray menu font", ex);
-            return new System.Drawing.Font("Segoe UI", (float)pixels, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Pixel);
-        }
-    }
-
-    private static PrivateFontCollection LoadTrayFonts()
-    {
-        EnsurePackAddresses();
-        using Stream stream = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/MicMute;component/Assets/fonts/Figtree-Medium.ttf")).Stream;
-        byte[] bytes = new byte[stream.Length];
-        stream.ReadExactly(bytes);
-        IntPtr memory = Marshal.AllocCoTaskMem(bytes.Length); // GDI+ reads from it for as long as the app runs
-        Marshal.Copy(bytes, 0, memory, bytes.Length);
-        var fonts = new PrivateFontCollection();
-        fonts.AddMemoryFont(memory, bytes.Length);
-        return fonts;
     }
 }

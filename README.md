@@ -26,7 +26,7 @@ A small tray app for Windows 10 and 11. It never listens to your microphone, it 
 
 | Live | Muted | Tray menu |
 | :---: | :---: | :---: |
-| <img src="docs/screenshots/osd-active.png" alt="On-screen popup: active" width="150" /> | <img src="docs/screenshots/osd-muted.png" alt="On-screen popup: muted" width="150" /> | <img src="docs/screenshots/tray-menu.png" alt="Tray menu" width="192" /> |
+| <img src="docs/screenshots/osd-active.png" alt="On-screen popup: active" width="150" /> | <img src="docs/screenshots/osd-muted.png" alt="On-screen popup: muted" width="150" /> | <img src="docs/screenshots/tray-menu.png" alt="Tray menu" width="220" /> |
 
 </div>
 

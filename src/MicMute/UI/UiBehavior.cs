@@ -144,6 +144,21 @@ public static class UiBehavior
         return new PixelRect(left, top, width, height);
     }
 
+    /// <summary>
+    /// Where the tray menu goes: one corner at the mouse pointer, opening upward and to the right when there is room,
+    /// and never over the taskbar or outside the screen.
+    /// </summary>
+    public static PixelRect CalculateTrayMenuPosition(PixelRect workArea, int pointerX, int pointerY, PixelSize menu)
+    {
+        const int gap = 6; // to the taskbar and the edges of the screen
+        int right = workArea.Left + workArea.Width, bottom = workArea.Top + workArea.Height;
+        int left = pointerX + menu.Width <= right - gap ? pointerX : pointerX - menu.Width;
+        int top = pointerY - menu.Height >= workArea.Top + gap ? pointerY - menu.Height : pointerY;
+        left = Math.Max(workArea.Left + gap, Math.Min(left, right - gap - menu.Width));
+        top = Math.Max(workArea.Top + gap, Math.Min(top, bottom - gap - menu.Height));
+        return new PixelRect(left, top, menu.Width, menu.Height);
+    }
+
     /// <summary>The key really pressed: WPF hides it behind a placeholder for Alt combinations, IMEs and dead keys.</summary>
     public static Key ResolvePressedKey(Key key, Key systemKey, Key imeProcessedKey, Key deadCharProcessedKey) => key switch
     {

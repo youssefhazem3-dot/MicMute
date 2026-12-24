@@ -2,6 +2,13 @@
 
 Every change increments the app version by `+0.0.1` (`AssemblyVersion` & `AssemblyFileVersion` in `src/MicMute/AssemblyInfo.cs`).
 
+## v1.0.18 — 2026-12-24
+- **New Tray Menu:**
+  - The menu of the tray icon is now part of the app instead of an imitation drawn by Windows Forms. It has the same card, rows, icons, badges and smooth text as the menu in the title bar, and always the same theme as the app, light or dark.
+  - The shortcut is always shown in full; long ones used to be left out. The menu can be used with the arrow keys, Enter and Escape, and opens beside the taskbar instead of over it.
+- **Less Memory:** Without the Windows Forms menu and its own copy of the typeface, MicMute starts with about 1 MB less. The menu is only built when it is first opened.
+- **Cleanup:** Removed about 350 lines that drew the old menu.
+
 ## v1.0.17 — 2026-12-23
 - **Blocked Shortcut Alert:**
   - While a window with administrator rights is in front, such as Task Manager, Windows hides every key press from programs with normal rights, so the shortcut does nothing. MicMute now says so in a notification, once per start. Clicking it opens `Settings` at `Run as Administrator`, which makes the shortcut work there too.

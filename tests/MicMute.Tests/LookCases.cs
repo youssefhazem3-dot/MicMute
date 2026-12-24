@@ -23,7 +23,6 @@ internal static class LookCases
         test("look: nothing is cut off, in any state", NothingIsCutOff);
         test("look: a text changed before the window appears keeps its box in step", BoxesFollowTheirText);
         test("look: switches are 52x30, flat and symmetrical", Switches);
-        test("look: the tray menu uses Figtree and hides a shortcut that does not fit", TrayMenu);
     }
 
     private static IEnumerable<DependencyObject> All(DependencyObject root)
@@ -264,30 +263,5 @@ internal static class LookCases
         }
         double x = Light(a), y = Light(b);
         return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05);
-    }
-
-    private static void TrayMenu()
-    {
-        using System.Drawing.Font font = AppFont.CreateTrayFont(AppFont.Normal);
-        Check.True(font.Name.StartsWith("Figtree", StringComparison.Ordinal), font.Name);
-
-        byte[] Draw(string? shortcut)
-        {
-            using var menu = new App.LiquidGlassContextMenu { Font = font };
-            menu.Renderer = new App.LiquidGlassMenuRenderer(menu);
-            menu.Items.Add(new System.Windows.Forms.ToolStripMenuItem("Unmute Mic") { AutoSize = false, Size = new System.Drawing.Size(192, 29), Tag = shortcut });
-            menu.PerformLayout();
-            menu.Size = menu.GetPreferredSize(System.Drawing.Size.Empty);
-            menu.CreateControl();
-            using var picture = new System.Drawing.Bitmap(menu.Width, menu.Height);
-            menu.DrawToBitmap(picture, new System.Drawing.Rectangle(System.Drawing.Point.Empty, menu.Size));
-            using var stream = new System.IO.MemoryStream();
-            picture.Save(stream, System.Drawing.Imaging.ImageFormat.Bmp);
-            return stream.ToArray();
-        }
-
-        byte[] plain = Draw(null);
-        Check.True(!plain.SequenceEqual(Draw("Insert")), "a short shortcut is shown");
-        Check.True(plain.SequenceEqual(Draw("Ctrl+Shift+Insert")), "a long one must not be drawn over the label");
     }
 }

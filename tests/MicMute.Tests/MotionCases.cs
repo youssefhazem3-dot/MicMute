@@ -323,7 +323,7 @@ internal static class MotionCases
         var timings = typeof(UiMotion).GetFields(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
             .Where(f => f.FieldType == typeof(Duration)).Select(f => ((Duration)f.GetValue(null)!).TimeSpan.TotalMilliseconds).OrderBy(x => x).ToArray();
         Check.Equal("120,180,260", string.Join(",", timings));
-        foreach (string name in new[] { "MainWindow", "SettingsWindow", "OsdWindow" })
+        foreach (string name in new[] { "MainWindow", "SettingsWindow", "OsdWindow", "TrayMenu" })
         {
             using var reader = new System.IO.StreamReader(typeof(MainWindow).Assembly.GetManifestResourceStream($"MicMute.{name}.xaml")!);
             string xaml = reader.ReadToEnd();

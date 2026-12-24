@@ -42,7 +42,7 @@ internal static class ThemeCases
 
     private static void NoOtherColors()
     {
-        foreach (string window in new[] { "MainWindow", "SettingsWindow", "OsdWindow" })
+        foreach (string window in new[] { "MainWindow", "SettingsWindow", "OsdWindow", "TrayMenu" })
         {
             var others = Regex.Matches(Xaml(window), "\"(#[0-9A-Fa-f]{3,8}|White|Black|Red|Gray)\"").Select(m => m.Groups[1].Value)
                 .Where(color => color is not ("#FFFFFF" or "White")) // the icon on red

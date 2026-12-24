@@ -23,12 +23,12 @@ internal static class IconCases
         return reader.ReadToEnd();
     }
 
-    private static readonly string[] Windows = { "MainWindow", "SettingsWindow", "OsdWindow" };
+    private static readonly string[] Windows = { "MainWindow", "SettingsWindow", "OsdWindow", "TrayMenu" };
 
     private static void EveryIconIsDrawnAndUsed()
     {
         string xaml = string.Concat(Windows.Select(Xaml));
-        var fromCode = new[] { IconKind.Window, IconKind.Quit, IconKind.Moon, IconKind.Warning }; // tray menu, light theme, problems
+        var fromCode = new[] { IconKind.Moon, IconKind.Warning }; // light theme, problems
         foreach (IconKind kind in Enum.GetValues<IconKind>())
         {
             var visual = new DrawingVisual();

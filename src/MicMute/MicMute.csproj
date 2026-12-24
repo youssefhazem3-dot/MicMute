@@ -41,6 +41,7 @@
     <EmbeddedResource Include="UI\MainWindow.xaml" LogicalName="MicMute.MainWindow.xaml" />
     <EmbeddedResource Include="UI\SettingsWindow.xaml" LogicalName="MicMute.SettingsWindow.xaml" />
     <EmbeddedResource Include="UI\OsdWindow.xaml" LogicalName="MicMute.OsdWindow.xaml" />
+    <EmbeddedResource Include="UI\TrayMenu.xaml" LogicalName="MicMute.TrayMenu.xaml" />
     <EmbeddedResource Include="Assets\app.ico" LogicalName="MicMute.app.ico" />
     <EmbeddedResource Include="Assets\sounds\mute.wav" LogicalName="MicMute.sounds.mute.wav" />
     <EmbeddedResource Include="Assets\sounds\unmute.wav" LogicalName="MicMute.sounds.unmute.wav" />
